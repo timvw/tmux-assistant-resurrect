@@ -2663,18 +2663,23 @@ echo ""
 echo "=== Test 5e: posix_quote() escaping ==="
 echo ""
 
-# Source the shared library (already sourced above, but be explicit)
-source "$REPO_DIR/scripts/lib-detect.sh"
+# This harness always runs under bash 5 (see the Dockerfile ENTRYPOINT), so
+# calling posix_quote() in-process would never meet bash 3.2 -- which is how an
+# apostrophe bug specific to 3.2 passed the 3.2 matrix leg. Run the helper
+# through the interpreter under test instead.
+posix_quote_under_test() {
+	"${TEST_BASH:-bash}" -c 'source "$1"; posix_quote "$2"' _ "$REPO_DIR/scripts/lib-detect.sh" "$1"
+}
 
-assert_eq "posix_quote plain path" "'/tmp/project'" "$(posix_quote "/tmp/project")"
-assert_eq "posix_quote path with space" "'/tmp/my project'" "$(posix_quote "/tmp/my project")"
-assert_eq "posix_quote path with single quote" "'/tmp/project'\"'\"'s dir'" "$(posix_quote "/tmp/project's dir")"
-assert_eq "posix_quote path with double quote" "'/tmp/project\"dir'" "$(posix_quote '/tmp/project"dir')"
-assert_eq "posix_quote path with dollar" "'/tmp/\$HOME/project'" "$(posix_quote '/tmp/$HOME/project')"
-assert_eq "posix_quote empty string" "''" "$(posix_quote "")"
+assert_eq "posix_quote plain path" "'/tmp/project'" "$(posix_quote_under_test "/tmp/project")"
+assert_eq "posix_quote path with space" "'/tmp/my project'" "$(posix_quote_under_test "/tmp/my project")"
+assert_eq "posix_quote path with single quote" "'/tmp/project'\"'\"'s dir'" "$(posix_quote_under_test "/tmp/project's dir")"
+assert_eq "posix_quote path with double quote" "'/tmp/project\"dir'" "$(posix_quote_under_test '/tmp/project"dir')"
+assert_eq "posix_quote path with dollar" "'/tmp/\$HOME/project'" "$(posix_quote_under_test '/tmp/$HOME/project')"
+assert_eq "posix_quote empty string" "''" "$(posix_quote_under_test "")"
 
 # Verify posix_quote output is actually eval-safe in bash
-eval_result=$(eval "echo $(posix_quote "/tmp/project's dir")")
+eval_result=$(eval "echo $(posix_quote_under_test "/tmp/project's dir")" 2>&1)
 assert_eq "posix_quote round-trips through eval" "/tmp/project's dir" "$eval_result"
 
 # --- Test 5f: pane_has_assistant() with wrapper chains ---

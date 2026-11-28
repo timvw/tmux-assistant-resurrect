@@ -535,11 +535,38 @@ resolve_tmux_pane_id() {
 # the single-quoted string, adds an escaped single quote in double quotes,
 # and re-opens the single-quoted string.
 #
-# Safe for bash, zsh, sh, dash, and fish (fish accepts single-quoted strings).
+# Safe for bash, zsh, sh, dash and ksh. fish reads a backslash inside single
+# quotes as an escape, so a fish pane needs shell_quote() instead.
+#
+# The replacement is held in a variable, and that variable is quoted, on
+# purpose. Both halves matter:
+#   - Written inline as ${val//\'/\'\"\'\"\'}, bash 3.2 (stock macOS /bin/bash)
+#     keeps the backslashes of the replacement, so "it's" became
+#     'it\'"\'"\'s' -- an unbalanced line once typed into a pane. bash 4+
+#     removes them.
+#   - An unquoted $replacement is rescanned by bash 5.2+ (patsub_replacement,
+#     on by default): `&` becomes the match and `\\` collapses to `\`.
+# So the assignment itself stays unquoted (no word splitting happens there) and
+# the replacement is "$quoted"; a quoted replacement nested inside an outer
+# double-quoted expansion is the other spelling bash 3.2 gets wrong.
 posix_quote() {
 	local val="$1"
+	local quote_escape="'\"'\"'"
 	# Replace each ' with '"'"'
-	val="${val//\'/\'\"\'\"\'}"
+	val=${val//\'/"$quote_escape"}
+	printf "'%s'" "$val"
+}
+
+# Quote a literal fish string. Inside single quotes fish treats exactly two
+# sequences as escapes, \\ and \', so posix_quote()'s output is wrong for any
+# value holding a backslash: 'a\\b' loses one, and a backslash before the
+# closing quote ('dir\') swallows it and leaves the line unterminated.
+# Same substitution spelling as posix_quote(), for the reasons given there.
+fish_quote() {
+	local val="$1"
+	local backslash_escape='\\' quote_escape="\\'"
+	val=${val//\\/"$backslash_escape"}
+	val=${val//\'/"$quote_escape"}
 	printf "'%s'" "$val"
 }
 
@@ -559,17 +586,20 @@ nu_quote() {
 # Quote one value for the shell running in a restored pane. csh/tcsh perform
 # history expansion inside single quotes and use different embedded-quote
 # rules, so escape `!` and use their `'\''` sequence for a literal quote.
-# Nushell uses a raw string; other supported shells accept posix_quote().
+# Nushell uses a raw string and fish its own two escapes; other supported
+# shells accept posix_quote().
 shell_quote() {
 	local shell_name="$1" val="$2"
 	case "$shell_name" in
 	csh | tcsh)
 		local quote_escape="'\\''"
 		val="${val//!/\\!}"
-		val="${val//\'/$quote_escape}"
+		# Quoted replacement in an unquoted assignment: see posix_quote().
+		val=${val//\'/"$quote_escape"}
 		printf "'%s'" "$val"
 		;;
 	nu) nu_quote "$val" ;;
+	fish) fish_quote "$val" ;;
 	*) posix_quote "$val" ;;
 	esac
 }
