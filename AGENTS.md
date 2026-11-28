@@ -281,9 +281,11 @@ process args as a reliable fallback.
   `~/.claude/settings.json` through it), and a second candidate prefix such as
   `$XDG_CONFIG_HOME` would make the stored value depend on which machine ran the
   install, reintroducing the churn
-- Use `posix_quote()` from `lib-detect.sh` for values sent to POSIX-ish/fish
-  panes. When the pane shell is known and csh/tcsh is supported, use
-  `shell_quote()` so history expansion and embedded quotes remain literal.
+- Quote every value typed into a pane with `shell_quote()` from `lib-detect.sh`,
+  passing the pane's shell: csh/tcsh expand `!` inside single quotes, fish reads
+  `\\` and `\'` as escapes there, and Nushell needs a raw string. `posix_quote()`
+  is the bash/zsh/sh/dash/ksh form it falls back to; call it directly only for a
+  line a POSIX shell will read (a tmux hook, `eval`).
 - The sidecar JSON (`assistant-sessions.json`) entries include enriched fields:
   `model` (from state file or `--model` in args), `cli_args` (from `ps` args
   with binary name and session/resume args stripped), `env` (from state file),
@@ -367,7 +369,8 @@ These are hard-won lessons. Do not "simplify" them away.
 | **macOS `pgrep -P` is unreliable** | Silently misses child processes. Always use `ps -eo pid= -o ppid=` with awk |
 | **procps-ng 3.3.x splits `ps -o` lists differently** | `-o pid=,ppid=` is one `pid` column headed `,ppid=` on Amazon Linux 2 / RHEL 7, so every row is a bare pid and detection finds nothing. Give each field its own `-o` (`ps -eo pid= -o ppid= -o args=`); `test/save-hardening-unit-tests.sh` rejects the comma form |
 | **tmux < 3.7 mangles delimiters** | Tabs become underscores; control characters are escaped differently per version (3.4 octal, 3.5a hex, 3.6 underscore), so no control character is a portable delimiter. Use `|` (plain pipe), and order the `-F` fields so the free-form one is last — `|` is legal in both session names and paths |
-| **`printf %q` breaks fish shell** | Not POSIX. Use `posix_quote()` (single-quote wrapping with `'\''` escaping) instead |
+| **`printf %q` breaks fish shell** | Not POSIX. Use `shell_quote()` (single-quote wrapping, with the embedded-quote escape each shell accepts) instead |
+| **`${var//pat/rep}` with quotes or backslashes in `rep`** | An inline replacement holding an escaped quote is not portable, and neither is an unquoted variable. bash 3.2 keeps the backslashes of an escaped replacement (`${v//\'/\'\"\'\"\'}` turned `it's` into `it\'"\'"\'s`), and bash 5.2+ rescans an unquoted `$rep` (`patsub_replacement`: `&` is the match, `\\` collapses). Put the replacement in a variable and quote it, in an unquoted assignment: `v=${v//\'/"$rep"}`. See `posix_quote()` |
 | **`\|\| continue` inside `$()` runs in the subshell** | `continue` executes but only affects the subshell, not the outer loop. Place `\|\| continue` outside the `$()` |
 | **`kill -0 0` succeeds** | Checks current process group, not PID 0. Always validate PIDs are numeric and > 1 before `kill -0` |
 | **npx wrapper chains** | `npx opencode` spawns npm → sh → node → opencode (4+ levels). Use `wait_for_descendant()` (full tree walk) not `wait_for_child()` (direct children only) |
