@@ -73,7 +73,13 @@ class Sessions(unittest.TestCase):
 
     def test_argv_fallback(self):
         with patch.object(agy, "log_paths", return_value=[]):
-            for args in [f"agy --conversation {A}", f"agy --conversation={A}"]:
+            for args in [
+                f"agy --conversation {A}",
+                f"agy --conversation={A}",
+                f"agy --resume {A}",
+                f"agy --resume={A}",
+                f"agy -r {A}",
+            ]:
                 self.assertEqual(agy.resolve(123, args), A)
             self.assertEqual(agy.resolve(123, "agy --continue"), "")
             self.assertEqual(agy.resolve(123, "agy --conversation not-a-uuid"), "")
@@ -145,6 +151,42 @@ class Sessions(unittest.TestCase):
             native = "/tmp/antigravity-cli/log/cli-test.log"
             result.stdout = b"p123\0\nf4\0n" + native.encode() + b"\0\n"
             self.assertEqual(agy.log_paths(123, "agy"), [native])
+
+    def test_lsof_skips_readonly_watched_sibling_logs(self):
+        own = "/tmp/antigravity-cli/log/cli-own.log"
+        sibling = "/tmp/antigravity-cli/log/cli-sibling.log"
+        result = type(
+            "Result",
+            (),
+            {
+                "stdout": (
+                    b"p123\0\n"
+                    b"f1\0aw\0n" + own.encode() + b"\0\n"
+                    b"f2\0aw\0n" + own.encode() + b"\0\n"
+                    b"f12\0ar\0n" + sibling.encode() + b"\0\n"
+                    b"f26\0ar\0n" + own.encode() + b"\0\n"
+                )
+            },
+        )()
+        with (
+            patch.object(agy.Path, "is_dir", return_value=False),
+            patch.object(agy.Path, "is_file", return_value=True),
+            patch.object(agy.subprocess, "run", return_value=result),
+            patch.object(agy, "exact_argv", return_value=None),
+        ):
+            self.assertEqual(agy.log_paths(123, "agy"), [own])
+
+    def test_proc_fd_is_readonly(self):
+        proc_pid = Path(self.temp.name) / "proc123"
+        fdinfo = proc_pid / "fdinfo"
+        fdinfo.mkdir(parents=True)
+        (fdinfo / "1").write_text("pos:\t0\nflags:\t0100001\n")
+        (fdinfo / "2").write_text("pos:\t0\nflags:\t0100002\n")
+        (fdinfo / "12").write_text("pos:\t0\nflags:\t0100000\n")
+        self.assertFalse(agy._proc_fd_is_readonly(proc_pid, "1"))
+        self.assertFalse(agy._proc_fd_is_readonly(proc_pid, "2"))
+        self.assertTrue(agy._proc_fd_is_readonly(proc_pid, "12"))
+        self.assertFalse(agy._proc_fd_is_readonly(proc_pid, "99"))
 
     def test_lsof_skips_network_name_lookups(self):
         # Host and port lookups for a process's sockets can stall on slow
@@ -230,11 +272,25 @@ class Replay(unittest.TestCase):
     value_flags = {
         "--log-file",
         "--conversation",
+        "--resume",
+        "-r",
         "--model",
         "--effort",
         "--add-dir",
         "--mode",
     }
+
+    def test_resume_aliases_are_stripped(self):
+        with patch.object(agy, "exact_argv", return_value=None):
+            for args in [
+                f"agy --dangerously-skip-permissions --resume {A}",
+                f"agy --dangerously-skip-permissions --resume={A}",
+                f"agy --dangerously-skip-permissions -r {A}",
+            ]:
+                self.assertEqual(
+                    agy.replay_args(123, args, self.value_flags),
+                    "--dangerously-skip-permissions",
+                )
 
     def test_flattened_log_path_preserves_restrictions(self):
         for option in ["--log-file ", "--log-file="]:
