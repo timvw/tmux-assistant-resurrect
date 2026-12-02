@@ -88,7 +88,7 @@ def replay_args(pid, args, value_flags):
                 while i < len(words) and not words[i].startswith("-"):
                     value += " " + words[i]
                     i += 1
-            if flag in {"--conversation", "--log-file"}:
+            if flag in {"--conversation", "--resume", "-r", "--log-file"}:
                 continue
             # The sidecar cannot represent a whitespace-containing value.
             # Omit the whole option, never a partial path or fabricated flag.
@@ -122,8 +122,26 @@ def option(args, name):
     return match.group(1) if match else ""
 
 
+def _proc_fd_is_readonly(proc_pid, fd_name):
+    """Return True when /proc/<pid>/fdinfo/<fd> marks the descriptor O_RDONLY."""
+    try:
+        for line in (proc_pid / "fdinfo" / fd_name).read_text().splitlines():
+            if line.startswith("flags:"):
+                flags = int(line.split(":", 1)[1].strip(), 8)
+                # POSIX O_ACCMODE == 3; O_RDONLY == 0.
+                return (flags & 3) == 0
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def log_paths(pid, args, cwd=""):
-    """Read only logs actually open in this process, including --log-file."""
+    """Read only logs actually open for writing in this process, including --log-file.
+
+    agy watches ~/.gemini/antigravity-cli/log/ and opens sibling agy processes'
+    cli-*.log files read-only. Skip read-only descriptors so a process's own
+    writable log is not polluted by watched logs from other agy instances.
+    """
     if not str(pid).isdigit() or int(pid) <= 1:
         return []
     paths = set()
@@ -134,6 +152,8 @@ def log_paths(pid, args, cwd=""):
         except OSError:
             pass
         for fd in proc.iterdir():
+            if _proc_fd_is_readonly(proc.parent, fd.name):
+                continue
             try:
                 paths.add(os.readlink(fd))
             except OSError:
@@ -143,22 +163,28 @@ def log_paths(pid, args, cwd=""):
             # -n/-P: only file paths are needed. Without them lsof resolves
             # every socket's host and port name first, which can outlast the
             # timeout when reverse DNS is slow and lose a live session.
+            # -F0fan: include access mode ('a') so read-only watched logs ('r')
+            # from other agy processes are ignored.
             result = subprocess.run(
-                ["lsof", "-n", "-P", "-a", "-p", str(pid), "-F0fn"],
+                ["lsof", "-n", "-P", "-a", "-p", str(pid), "-F0fan"],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
             fd = ""
+            access = ""
             for field in result.stdout.split(b"\0"):
                 field = field.lstrip(b"\n")
                 if field.startswith(b"f"):
                     fd = os.fsdecode(field[1:])
+                    access = ""
+                elif field.startswith(b"a"):
+                    access = os.fsdecode(field[1:])
                 elif field.startswith(b"n/"):
                     path = os.fsdecode(field[1:])
                     if fd == "cwd":
                         cwd = path
-                    else:
+                    elif access != "r":
                         paths.add(path)
         except (OSError, subprocess.TimeoutExpired):
             return []
@@ -220,8 +246,11 @@ def resolve(pid, args, cwd=""):
     # A new/cleared conversation must not fall back to stale launch argv.
     if active:
         return active.pop() if len(active) == 1 else ""
-    sid = option(args, "--conversation")
-    return sid if re.fullmatch(UUID, sid) else ""
+    for flag in ("--conversation", "--resume", "-r"):
+        sid = option(args, flag)
+        if re.fullmatch(UUID, sid):
+            return sid
+    return ""
 
 
 if __name__ == "__main__":
