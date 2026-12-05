@@ -9,7 +9,8 @@ How each assistant is detected, how its session ID is found, and how it is resum
 Detection is done via direct process inspection: the save script takes a
 single `ps` snapshot of all processes, finds children of each tmux pane shell,
 and matches known assistant binary names (`claude`, `agent`/`cursor-agent`,
-`copilot`, `opencode`, `codex`, `pi`, `omp`, `grok`, `agy`, `kiro-cli`).
+`copilot`, `opencode`, `codex`, `pi`, `omp`, `grok`, `agy`, `kiro-cli`,
+`vibe`/`vibe-rs`).
 
 Session ID extraction uses tool-native mechanisms (infrastructure plumbing):
 
@@ -25,6 +26,7 @@ Session ID extraction uses tool-native mechanisms (infrastructure plumbing):
 | **Antigravity CLI (`agy`)** | PID-owned CLI log | `--conversation <UUID>` in process args | - | No cwd/newest-session guessing; log format is an observed contract |
 | **Grok** | PID lookup in `~/.grok/active_sessions.json` | `-r` / `--resume <uuid>` in process args | - | Registry records every live session (including a bare `grok` with no args) keyed by PID, so sessions sharing a cwd never collide; no hook/plugin required |
 | **Kiro CLI** | Session lock (`$KIRO_HOME`, default `~/.kiro`) whose `pid` is a live descendant of the pane's `kiro-cli`: `sessions/cli/<uuid>.lock` (default TUI, v2 engine) or `sessions/<workspace-hash>/sess_<uuid>/.lock` (`--v3`) | `--resume-id <id>` in process args | - | The lock is held by a descendant, not `kiro-cli` itself (`kiro-cli-chat acp` in the default TUI, the `bun` TUI process with `--v3`), so the match walks the process tree; stale locks from killed sessions are ignored. Restore runs `kiro-cli chat --resume-id <id>` for both layouts (a `sess_` ID selects the v3 engine) without replaying flags. Verified with kiro-cli 2.22.0 on Linux; `--classic`/`--legacy-ui` is not supported (see [Limitations](troubleshooting.md#limitations)) |
+| **Mistral Vibe (`vibe`)** | PID-keyed active lease `$VIBE_HOME/logs/session/active/<uuid>.lock.json` (`process_id` = the `vibe-app-server` child of the pane's `vibe`/`vibe-rs`, `session_id` = the UUID) | `--resume <id>` in process args (full UUID or 8-hex prefix, expanded against the session dirs) | Newest `meta.json` whose `working_directory` matches the pane cwd (`logs/session/unified/<uuid>/` or legacy `session_<ts>_<hex>/`) | The lease covers every launch form (bare `vibe`, `--continue`, `--resume`) and is keyed by PID, so sessions sharing a cwd never collide; stale leases from killed sessions are ignored. No hook/plugin required. Restore runs `vibe --resume <id>` without replaying flags — the session pins model/agent/approval policy on disk. Verified with vibe 3.2.1 on Linux |
 
 Each tool has a primary and fallback extraction method. Fallbacks address the
 chicken-and-egg problem: after a restore, session IDs are in process args even

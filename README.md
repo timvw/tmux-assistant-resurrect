@@ -4,8 +4,8 @@
 > through conversation with AI coding assistants). It has been end-to-end tested
 > in Docker with real CLI binaries (Claude/Copilot/OpenCode/Codex/Pi/Oh My Pi)
 > (400+ automated tests + full save/kill/restore lifecycle smoke test).
-> Cursor, Grok and Kiro CLI are supported with hermetic unit tests but have no
-> authenticated Docker integration test.
+> Cursor, Grok, Kiro CLI and Mistral Vibe are supported with hermetic unit
+> tests but have no authenticated Docker integration test.
 > **Limited real-world usage** so far — expect
 > rough edges. Contributions and bug reports welcome.
 
@@ -22,7 +22,8 @@ When your computer shuts down, tmux sessions are lost -- including any running
 [Pi](https://github.com/mariozechner/pi),
 [Oh My Pi](https://github.com/can1357/oh-my-pi), Antigravity CLI (`agy`), or
 [Grok Build](https://x.ai/cli) (xAI's `grok` CLI / TUI, not the community
-`grok-cli`), or [Kiro CLI](https://kiro.dev/cli/) (`kiro-cli`) instances. This project hooks into
+`grok-cli`), [Kiro CLI](https://kiro.dev/cli/) (`kiro-cli`), or
+[Mistral Vibe](https://github.com/mistralai/mistral-vibe) (`vibe`) instances. This project hooks into
 [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) to
 automatically save assistant session IDs, CLI flags, and environment variables,
 then re-launch them with the exact same configuration after a restore.
@@ -33,7 +34,7 @@ then re-launch them with the exact same configuration after a restore.
 SAVE (every 5 min + manual prefix+Ctrl-s)
   tmux-resurrect saves pane layouts
     -> post-save hook inspects child processes of each pane
-    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli)
+    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli, vibe/vibe-rs)
     -> extracts session IDs via native hooks/plugins/process args
     -> writes assistant-sessions.json in tmux-resurrect's save dir
 
@@ -52,6 +53,7 @@ RESTORE (on tmux start or manual prefix+Ctrl-r)
          grok --resume <session-id>
          kiro-cli chat --resume-id <session-id>
          agy --conversation <session-id>
+         vibe --resume <session-id>
 ```
 
 Detection, session-ID lookup and resume commands for each assistant are
@@ -105,6 +107,7 @@ and automatically set up:
 - Grok support via the `~/.grok/active_sessions.json` registry (no hook/plugin required)
 - Antigravity CLI support via the log file its process has open (no hook/plugin required)
 - Kiro CLI support via its session lock files under `~/.kiro/sessions/` (`cli/<uuid>.lock` for the default TUI, `<workspace-hash>/sess_<uuid>/.lock` for `--v3`; no hook/plugin required)
+- Mistral Vibe support via the PID-keyed leases under `$VIBE_HOME/logs/session/active/` (`<uuid>.lock.json`; no hook/plugin required)
 
 Native hook/plugin installers are enabled by default and can be switched off
 per assistant (`@assistant-resurrect-claude`, `-cursor`, `-opencode`). See

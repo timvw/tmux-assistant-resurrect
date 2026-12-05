@@ -159,6 +159,12 @@ was found in, so the plugin pins that directory automatically, with no
 | OpenCode | `XDG_DATA_HOME` | `~/.local/share` |
 | Grok | `GROK_HOME` | `~/.grok` |
 | Kiro CLI | `KIRO_HOME` | `~/.kiro` |
+| Mistral Vibe | `VIBE_HOME` | `~/.vibe` |
+
+Mistral Vibe can additionally relocate just the session directory with
+`session_logging.save_dir` (env `VIBE_SESSION_LOGGING_SAVE_DIR`); the save hook
+reads it from the Vibe process the same way, but the pinned root above is
+`VIBE_HOME` — Vibe's own config resolves `save_dir` in the restored process.
 
 On save, the directory is resolved the same way the session lookup resolves it:
 the assistant process's own value (Linux/WSL, via `/proc`), then the tmux
