@@ -1281,10 +1281,12 @@ _kiro_session_resumable() {
 }
 
 # The candidate PID plus all of its descendants, space-delimited with a leading
-# and trailing space so callers can test membership with a glob. KIRO_PS_TABLE
-# (a `pid ppid` table) is a test seam; production reads one ps snapshot.
-_kiro_process_tree() {
-	local root="$1" table="${KIRO_PS_TABLE:-}"
+# and trailing space so callers can test membership with a glob. The optional
+# table argument (a `pid ppid` table) and ASSISTANT_PS_TABLE are test seams;
+# production reads one ps snapshot. KIRO_PS_TABLE stays as kiro's own seam.
+_process_tree_pids() {
+	local root="$1" table="${2:-}"
+	[ -n "$table" ] || table="${ASSISTANT_PS_TABLE:-}"
 	[ -n "$table" ] || table=$(ps -eo pid= -o ppid= 2>/dev/null)
 	printf '%s\n' "$table" | awk -v root="$root" '
 		{ pid[NR] = $1; parent[$1] = $2 }
@@ -1302,6 +1304,10 @@ _kiro_process_tree() {
 			for (p in seen) out = out p " "
 			print out
 		}'
+}
+
+_kiro_process_tree() {
+	_process_tree_pids "$1" "${KIRO_PS_TABLE:-}"
 }
 
 get_kiro_session_from_lock() {
@@ -1377,6 +1383,170 @@ get_kiro_session() {
 	if [[ "$args" =~ $id_re ]]; then
 		sid="${BASH_REMATCH[1]}"
 		_kiro_session_resumable "$home" "$sid" && echo "$sid"
+	fi
+	return 0
+}
+
+# --- Mistral Vibe CLI ---
+#
+# `vibe` (the uv shim) execs `vibe-rs`, which spawns `vibe-app-server`; the
+# pane's tree always contains the launcher, so detection matches vibe/vibe-rs.
+# Sessions live under $VIBE_HOME/logs/session (VIBE_HOME default ~/.vibe;
+# the session_logging.save_dir config / VIBE_SESSION_LOGGING_SAVE_DIR env
+# relocates the whole directory). Every running session takes a PID-keyed
+# lease at logs/session/active/<uuid>.lock.json:
+#   {"acquired_at":"...","lease_version":1,"process_id":<pid>,"session_id":"<uuid>"}
+# where process_id is the vibe-app-server PID, a child of vibe-rs (verified
+# with vibe 3.2.1: every running launcher, bare/`--continue`/`--resume` alike,
+# holds exactly one). The lease is the primary PID -> session mapping; payloads
+# are unified/<uuid>/ (current) or legacy session_<ts>_<hex>/ (older, whose
+# dir-name suffix is the UUID's first segment), each with a meta.json.
+# `--resume <id>` in argv is the fallback; it accepts the full UUID or its
+# 8-hex prefix, so a prefix is expanded against the session dirs.
+vibe_home() {
+	local pid="${1:-}" home=""
+	home=$(_process_env_var "$pid" VIBE_HOME)
+	[ -n "$home" ] || home="${VIBE_HOME:-$HOME/.vibe}"
+	printf '%s\n' "$home"
+}
+
+vibe_session_dir() {
+	local pid="${1:-}" dir=""
+	dir=$(_process_env_var "$pid" VIBE_SESSION_LOGGING_SAVE_DIR)
+	[ -n "$dir" ] || dir="${VIBE_SESSION_LOGGING_SAVE_DIR:-}"
+	[ -n "$dir" ] || dir="$(vibe_home "$pid")/logs/session"
+	printf '%s\n' "$dir"
+}
+
+# Does a session payload for <sid> (full UUID or 8-hex prefix) still exist?
+# Restore resumes by ID, so a lease pointing at a deleted session must not win.
+_vibe_session_dir_exists() {
+	local session_dir="$1" sid="$2" d
+	local prefix="${sid%%-*}"
+	[ -d "$session_dir/unified/$sid" ] && return 0
+	for d in "$session_dir"/unified/"$prefix"-* "$session_dir"/session_*"_$prefix"; do
+		[ -d "$d" ] && return 0
+	done
+	return 1
+}
+
+# Expand an 8-hex resume prefix to the full UUID using the session dirs.
+_vibe_resolve_full_id() {
+	local session_dir="$1" id="$2" d full
+	case "$id" in
+	????????-????-????-????-????????????) echo "$id"; return 0 ;;
+	esac
+	for d in "$session_dir"/unified/"$id"-*; do
+		[ -d "$d" ] || continue
+		full="${d##*/}"
+		case "$full" in
+		"$id"-????-????-????-????????????) echo "$full"; return 0 ;;
+		esac
+	done
+	for d in "$session_dir"/session_*"_$id"; do
+		[ -d "$d" ] || continue
+		full=$(jq -r '.session_id // empty' "$d/meta.json" 2>/dev/null || true)
+		[ -n "$full" ] && { echo "$full"; return 0; }
+	done
+	# Unknown layout: keep the prefix as-is rather than drop the session.
+	echo "$id"
+	return 0
+}
+
+get_vibe_session_from_lock() {
+	local child_pid="$1"
+	local session_dir="${2:-}"
+	[ -n "$session_dir" ] || session_dir=$(vibe_session_dir "$child_pid")
+	[ -d "$session_dir/active" ] || return 0
+
+	local tree lock content lock_pid sid key
+	local best_sid="" best_key=""
+	local pid_re='"process_id"[[:space:]]*:[[:space:]]*([0-9]+)'
+	local sid_re='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
+	tree=$(_process_tree_pids "$child_pid")
+	for lock in "$session_dir"/active/*.lock.json; do
+		[ -f "$lock" ] || continue
+		content=""
+		IFS= read -r content <"$lock" 2>/dev/null || [ -n "$content" ] || continue
+		[[ "$content" =~ $pid_re ]] || continue
+		lock_pid="${BASH_REMATCH[1]}"
+		[[ "$content" =~ $sid_re ]] || continue
+		sid="${BASH_REMATCH[1]}"
+		case "$sid" in
+		????????-????-????-????-????????????) ;;
+		????????)
+			case "$sid" in
+			*[!0-9a-fA-F]*) continue ;;
+			esac
+			;;
+		*) continue ;;
+		esac
+		# Only leases owned by this pane's process tree: a SIGKILLed vibe
+		# leaves its lease behind, and an unrelated pane must not adopt it.
+		case "$tree" in *" $lock_pid "*) ;; *) continue ;; esac
+		# A recycled PID would otherwise adopt a dead session's stale lease.
+		_file_predates_process "$lock" "$lock_pid" && continue
+		# Resumability gate: the session payload must still exist.
+		_vibe_session_dir_exists "$session_dir" "$sid" || continue
+		# Several owned leases (an in-TUI session switch) -> newest wins.
+		key=$(_file_recency_key "$lock")
+		[ -n "$key" ] || continue
+		if [ -z "$best_sid" ] || [[ "$key" > "$best_key" ]]; then
+			best_key="$key"
+			best_sid="$sid"
+		fi
+	done
+	[ -n "$best_sid" ] && echo "$best_sid"
+	return 0
+}
+
+get_vibe_session() {
+	local child_pid="$1"
+	local args="$2"
+	local pane_cwd="${3:-}"
+	local session_dir sid=""
+	session_dir=$(vibe_session_dir "$child_pid")
+
+	# Primary: the PID-keyed active lease. Keyed by PID, so two sessions in
+	# one cwd never collide and a bare `vibe` is covered.
+	sid=$(get_vibe_session_from_lock "$child_pid" "$session_dir")
+	if [ -n "$sid" ]; then
+		echo "$sid"
+		return 0
+	fi
+
+	# Fallback 1: --resume <id> / --resume=<id> in argv, for the window right
+	# after a restore before the app-server has taken its lease. The picker
+	# form `--resume` with no value carries no ID. Anchored to hex so a
+	# trailing positional prompt cannot be mistaken for the ID.
+	local id_re='--resume[= ]+([0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{8})'
+	if [[ "$args" =~ $id_re ]]; then
+		sid="${BASH_REMATCH[1]}"
+		sid=$(_vibe_resolve_full_id "$session_dir" "$sid")
+		[ -n "$sid" ] && echo "$sid"
+		return 0
+	fi
+
+	# Fallback 2 (deferred to resolver pass 2, cwd-scoped): newest session
+	# whose meta.json working_directory matches the pane cwd. Only reaches
+	# vibe versions that predate the active leases.
+	if [ -n "$pane_cwd" ] && [ -d "$session_dir" ]; then
+		local meta best_sid="" best_mtime="" mtime meta_sid meta_cwd
+		for meta in "$session_dir"/unified/*/meta.json "$session_dir"/session_*/meta.json; do
+			[ -f "$meta" ] || continue
+			meta_sid=""
+			meta_cwd=""
+			IFS=$'\t' read -r meta_sid meta_cwd < <(jq -r '[.session_id // empty, .environment.working_directory // empty] | @tsv' "$meta" 2>/dev/null || true)
+			[ "$meta_cwd" = "$pane_cwd" ] || continue
+			[ -n "$meta_sid" ] || continue
+			mtime=$(_file_mtime_epoch "$meta")
+			[ -n "$mtime" ] || continue
+			if [ -z "$best_sid" ] || [ "$mtime" -gt "$best_mtime" ]; then
+				best_mtime="$mtime"
+				best_sid="$meta_sid"
+			fi
+		done
+		[ -n "$best_sid" ] && echo "$best_sid"
 	fi
 	return 0
 }
@@ -2337,6 +2507,10 @@ SESSION_FLAG_PATTERN_omp='^--(session|resume|restore|continue|fork|goal)$'
 SESSION_FLAG_PATTERN_agy='^--(conversation|continue|new-project)$'
 SESSION_FLAG_PATTERN_grok='^--(resume|continue|session-id|fork-session)$'
 SESSION_FLAG_PATTERN_cursor='^--(resume|continue|new-session-id)$'
+# vibe: --resume [<id>] is the session selector (optional value, so the generic
+# pass strips flag + one following token, matching clap's own reading);
+# --continue/-c is boolean and lives in SESSION_BOOL_FLAGS_vibe instead.
+SESSION_FLAG_PATTERN_vibe='^--resume$'
 # codex uses subcommands (resume, fork), not --flags — handled separately.
 SESSION_SUBCMD_PATTERN_codex='resume|fork'
 # Codex resume/fork have subcommand-specific picker flags that must also
@@ -2378,6 +2552,9 @@ SESSION_FLAGS_FALLBACK_omp="--continue -c
 # positional boundary that keeps `--auto-approve` from being replayed as a flag.
 # omp's one-time session imports must not run again on a resume.
 SESSION_BOOL_FLAGS_omp="--from-claude --from-codex"
+# vibe's -c/--continue picks this folder's last session; it takes no value, so
+# it must be stripped as a boolean, never as a value-taking option.
+SESSION_BOOL_FLAGS_vibe='-c --continue'
 SESSION_FLAGS_FALLBACK_agy="--conversation
 --continue -c
 --new-project"
@@ -2388,6 +2565,7 @@ SESSION_FLAGS_FALLBACK_grok="--continue -c
 SESSION_FLAGS_FALLBACK_cursor="--continue
 --new-session-id
 --resume"
+SESSION_FLAGS_FALLBACK_vibe="--resume"
 
 # Every helper that parses --help must be warmed in main's shell so its cache
 # survives the per-pane extract_cli_args command substitutions. The Copilot
@@ -2414,6 +2592,7 @@ SESSION_EXTRA_WARM_omp=_warm_cli_arg_helpers
 SESSION_EXTRA_WARM_agy=_warm_cli_arg_helpers
 SESSION_EXTRA_WARM_grok=_warm_cli_arg_helpers
 SESSION_EXTRA_WARM_cursor=_warm_cli_arg_helpers
+SESSION_EXTRA_WARM_vibe=_warm_cli_arg_helpers
 
 # Pre-warm session-identity discovery once per tool present in a tab-separated
 # MATCHES blob (tool name in field 2). extract_cli_args runs in a $() subshell
@@ -2589,6 +2768,17 @@ extract_cli_args() {
 		args=$(python3 "$PY_DIR/agy_session.py" --replay "$pid" "$raw_args" "$(_discover_option_value_flags agy)")
 	fi
 
+	# vibe's headless modes are one-shot work, never a long-lived session:
+	# restore always resumes interactively. `-p`/`--prompt` swallows the rest
+	# of the flattened argv (the prompt text), so truncate there, and
+	# --prompt-file is headless-only and is stripped with its value.
+	if [ "$tool" = "vibe" ]; then
+		args=$(echo "$args" | sed -E \
+			-e 's/(^| )--prompt([= ].*)?$//' \
+			-e 's/(^| )-p([= ].*)?$//')
+		args=$(_strip_long_opt '--prompt-file' "$args")
+	fi
+
 	# Strip value-less launch selectors on their own, leaving any following
 	# word in place as the positional it is.
 	local bool_flags_var="SESSION_BOOL_FLAGS_${tool}" bool_flag
@@ -2689,11 +2879,11 @@ resolve_pane_candidates() {
 			fi
 
 			# Pass 2 is only for fallbacks that can misidentify a live session:
-			# Claude's cwd-scoped transcript, OpenCode's cwd-scoped DB, and
-			# Copilot's possibly stale loader argv.
+			# Claude's cwd-scoped transcript, OpenCode's cwd-scoped DB, Copilot's
+			# possibly stale loader argv, and vibe's cwd-scoped meta.json lookup.
 			if [ "$pass" -eq 2 ]; then
 				case "$cand_tool" in
-				claude | opencode | copilot) ;;
+				claude | opencode | copilot | vibe) ;;
 				*) continue ;;
 				esac
 			fi
@@ -2738,6 +2928,7 @@ resolve_pane_candidates() {
 			agy) session_id=$(get_agy_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			grok) session_id=$(get_grok_session "$cand_pid" "$cand_args" || true) ;;
 			kiro) session_id=$(get_kiro_session "$cand_pid" "$cand_args" || true) ;;
+			vibe) session_id=$(get_vibe_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			esac
 
 			if [ -n "$session_id" ]; then
@@ -3289,6 +3480,7 @@ pinned_state_root() {
 	opencode) root=$(opencode_data_home "$pid") ;;
 	grok) root=$(grok_home "$pid") ;;
 	kiro) root=$(kiro_home "$pid") ;;
+	vibe) root=$(vibe_home "$pid") ;;
 	*) return 0 ;;
 	esac
 	[ -n "$root" ] || return 0
@@ -3347,6 +3539,7 @@ emit_session() {
 	agy) session_id=$(get_agy_session "$cpid" "$cargs" "$cwd" || true) ;;
 	grok) session_id=$(get_grok_session "$cpid" "$cargs" || true) ;;
 	kiro) session_id=$(get_kiro_session "$cpid" "$cargs" || true) ;;
+	vibe) session_id=$(get_vibe_session "$cpid" "$cargs" "$cwd" || true) ;;
 	esac
 
 	if [ -n "$session_id" ]; then

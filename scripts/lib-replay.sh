@@ -6,7 +6,7 @@
 # tests and callers may deliberately change DROP_FLAGS/DROP_ENV between calls.
 replay_load_tool_policy() {
 	local tool="$1" loaded="_REPLAY_POLICY_LOADED_$1" flags env_names
-	case "$tool" in claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro) ;; *) return 0 ;; esac
+	case "$tool" in claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro | vibe) ;; *) return 0 ;; esac
 	[ -z "${!loaded:-}" ] || return 0
 	flags=$(tmux show-option -gqv "@assistant-resurrect-${tool}-drop-flags" 2>/dev/null || true)
 	env_names=$(tmux show-option -gqv "@assistant-resurrect-${tool}-drop-env" 2>/dev/null || true)
@@ -355,6 +355,7 @@ OPTION_VALUE_FLAGS_FALLBACK_omp="--model --smol --slow --plan --prewalk-into --p
 OPTION_VALUE_FLAGS_FALLBACK_agy="--add-dir --agent --conversation --effort --input-format --json-schema --log-file --mode --model --output-format --print-timeout --project"
 OPTION_VALUE_FLAGS_FALLBACK_grok="--model --effort --cwd"
 OPTION_VALUE_FLAGS_FALLBACK_cursor="--header -e --endpoint --output-format --mode --model --sandbox --workspace --add-dir --plugin-dir -w --worktree --worktree-base"
+OPTION_VALUE_FLAGS_FALLBACK_vibe="--workdir --resume --prompt -p --output --max-turns --max-price --max-tokens --time-limit --prompt-file --system-prompt-file --output-dir --agent --approval-policy --model --thinking --enabled-tools --disabled-tools --worktree --add-dir"
 
 # Discover options that accept a separate value from the top-level --help.
 # Commander/clap-style help marks values as <...> or [...]; yargs-style help
@@ -501,6 +502,7 @@ state_root_var() {
 	opencode) echo XDG_DATA_HOME ;;
 	grok) echo GROK_HOME ;;
 	kiro) echo KIRO_HOME ;;
+	vibe) echo VIBE_HOME ;;
 	esac
 }
 
@@ -511,6 +513,7 @@ state_root_default() {
 	opencode) printf '%s\n' "$HOME/.local/share" ;;
 	grok) printf '%s\n' "$HOME/.grok" ;;
 	kiro) printf '%s\n' "$HOME/.kiro" ;;
+	vibe) printf '%s\n' "$HOME/.vibe" ;;
 	esac
 }
 

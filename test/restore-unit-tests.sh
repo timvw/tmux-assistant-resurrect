@@ -451,6 +451,19 @@ assert_eq "kiro v3: restore succeeds" "0" "$RESTORE_STATUS"
 assert_contains "kiro v3: resume command reaches the pane" "$(cat "$TMUX_LOG")" \
 	"send-keys|%30|command kiro-cli chat --resume-id 'sess_9f8092be-0989-4617-b317-9d44db70e00e'"
 
+echo "== vibe resumes with vibe --resume and ignores saved cli_args =="
+# The session pins its model/agent/approval-policy on disk and resume keeps
+# them, and --model is new-session-only, so restore replays no saved flags.
+export MOCK_PANES='%30|0|0|budget-sess'
+jq -n '{sessions:[
+  {pane:"budget-sess:0.0",tool:"vibe",session_id:"9377da6a-e80c-6546-f165-ebe3e08cbfc8",cwd:"",cli_args:"--model devstral stale-prompt"}
+]}' >"$RESURRECT_DIR/assistant-sessions.json"
+run_restore
+assert_eq "vibe: restore succeeds" "0" "$RESTORE_STATUS"
+assert_contains "vibe: resume command reaches the pane" "$(cat "$TMUX_LOG")" \
+	"send-keys|%30|command vibe --resume '9377da6a-e80c-6546-f165-ebe3e08cbfc8'"
+assert_not_contains "vibe: saved cli_args are not replayed" "$(cat "$TMUX_LOG")" 'stale-prompt'
+
 echo "== an unresolvable session id disables the cache instead of falling back to a name =="
 : >"$client_wait_log"
 export MOCK_NO_CLIENT=1
@@ -1431,7 +1444,7 @@ write_state_root_entry() { # tool session_id [extra jq filter]
 }
 for case_spec in "codex|CODEX_HOME|codex resume" "grok|GROK_HOME|grok --resume" \
 	"opencode|XDG_DATA_HOME|opencode -s" "copilot|COPILOT_HOME|copilot" \
-	"kiro|KIRO_HOME|kiro-cli chat --resume-id"; do
+	"kiro|KIRO_HOME|kiro-cli chat --resume-id" "vibe|VIBE_HOME|vibe --resume"; do
 	IFS='|' read -r root_tool root_var root_cmd <<<"$case_spec"
 	write_state_root_entry "$root_tool" "ses_root_${root_tool}"
 	run_restore

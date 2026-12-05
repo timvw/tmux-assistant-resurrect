@@ -293,7 +293,7 @@ while read -r entry; do
 	pane=$(printf '%s\n' "$entry" | jq -r '.pane')
 	tool=$(printf '%s\n' "$entry" | jq -r '.tool')
 	case "$tool" in
-	claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro) ;;
+	claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro | vibe) ;;
 	*) log "unknown tool $tool in $pane, skipping"; continue ;;
 	esac
 	replay_load_tool_policy "$tool"
@@ -630,6 +630,14 @@ while read -r entry; do
 		# replaying captured argv risks re-submitting a stale prompt. The
 		# generic cwd `cd` below still runs first.
 		resume_cmd="command kiro-cli chat --resume-id ${safe_sid}"
+		;;
+	vibe)
+		# Like grok and kiro, ignore cli_args: the session pins its model,
+		# agent and approval policy on disk and resume keeps them, while
+		# vibe's --model is documented "new sessions only", so replaying flags
+		# beside --resume is at best noise. `--resume <id>` resolves by ID
+		# regardless of folder; the generic cwd `cd` below still runs first.
+		resume_cmd="command vibe --resume ${safe_sid}"
 		;;
 	*)
 		log "unknown tool '$tool' for pane $pane, skipping"

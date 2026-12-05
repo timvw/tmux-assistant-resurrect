@@ -35,7 +35,8 @@ for line in \
 	'watch tail /tmp/codex' \
 	'logger /tmp/pi' \
 	'printf /tmp/omp' \
-	'less /tmp/grok'; do
+	'less /tmp/grok' \
+	'less /tmp/vibe'; do
 	assert_eq "shell ignores assistant-looking argument: $line" "" "$(detect_tool "$line")"
 	assert_eq "awk ignores assistant-looking argument: $line" "" "$(awk_detect_tool "$line")"
 done
@@ -60,6 +61,14 @@ assert_eq "awk detector agrees an unrelated versions/ path is not claude" "" \
 	"$(awk_detect_tool '/opt/tool/versions/2.1.263 --resume abc')"
 assert_eq "awk detector clears argv state portably between records" opencode \
 	"$(printf 'opencode run worker\nopencode\n' | awk -v classify_only=1 -f "$REPO_DIR/scripts/lib-detect.awk")"
+assert_eq "vibe launcher detected" vibe \
+	"$(detect_tool 'vibe --continue')"
+assert_eq "vibe-rs versioned binary detected" vibe \
+	"$(detect_tool '/home/u/.local/share/uv/tools/mistral-vibe/lib/python3.13/site-packages/vibe/_bin/vibe-rs --resume 9377da6a')"
+assert_eq "awk detector agrees on bare vibe" vibe \
+	"$(awk_detect_tool 'vibe --model devstral')"
+assert_eq "awk detector agrees on vibe-rs" vibe \
+	"$(awk_detect_tool '/x/_bin/vibe-rs --resume 9377da6a')"
 
 echo "== order-independent descendant walk =="
 snapshot=$' 300 200 claude --resume ses_child_first\n 200 100 node wrapper.js\n 100 1 bash'
@@ -799,6 +808,9 @@ assert_eq "get_codex_session reads session-tags.jsonl under CODEX_HOME" "ses_fro
 assert_eq "a hardcoded ~/.codex or opencode.db path no longer exists in the save script" "" \
 	"$(grep -nE 'HOME\}?/\.codex|HOME\}?/\.local/share/opencode' "$REPO_DIR/scripts/save-assistant-sessions.sh" |
 		grep -vE '^[0-9]*:[[:space:]]*#|CODEX_HOME:-|XDG_DATA_HOME:-' || true)"
+assert_eq "a hardcoded ~/.vibe path no longer exists in the save script" "" \
+	"$(grep -nE 'HOME\}?/\.vibe' "$REPO_DIR/scripts/save-assistant-sessions.sh" |
+		grep -vE '^[0-9]*:[[:space:]]*#|VIBE_HOME:-' || true)"
 
 echo
 echo "== pinned_state_root records a non-default root for every table tool =="
@@ -811,24 +823,26 @@ assert_eq "opencode root from the process is recorded" "/srv/data" \
 	"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" XDG_DATA_HOME='' pinned_state_root opencode 5151)"
 assert_eq "grok root from the process is recorded" "/srv/grok" \
 	"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" GROK_HOME='' pinned_state_root grok 5151)"
+assert_eq "vibe root from the hook environment is recorded" "/hook/vibe" \
+	"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" VIBE_HOME=/hook/vibe pinned_state_root vibe 5252)"
 assert_eq "hook-side root is recorded when the process has none" "/hook/codex" \
 	"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" CODEX_HOME=/hook/codex pinned_state_root codex 5252)"
 assert_eq "copilot records the state dir it already resolved" "/srv/copilot" \
 	"$(pinned_state_root copilot 5252 /srv/copilot/session-state)"
-for t in codex opencode grok; do
+for t in codex opencode grok vibe; do
 	assert_eq "$t default root is not recorded" "" \
-		"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" CODEX_HOME='' XDG_DATA_HOME='' GROK_HOME='' pinned_state_root "$t" 5252)"
+		"$(ASSISTANT_PROC_ROOT="$ROOT_PROC" CODEX_HOME='' XDG_DATA_HOME='' GROK_HOME='' VIBE_HOME='' pinned_state_root "$t" 5252)"
 done
 assert_eq "copilot default root is not recorded" "" \
 	"$(pinned_state_root copilot 5252 "$HOME/.copilot/session-state")"
 # One table: every tool with a state-root variable has a default and a save-side
 # resolver, and no other tool records one. A new assistant whose store moves
 # with an env var must be added to all three or this fails.
-for t in claude cursor copilot opencode codex pi omp grok agy kiro; do
+for t in claude cursor copilot opencode codex pi omp grok agy kiro vibe; do
 	has_var=no has_default=no records=no
 	[ -z "$(state_root_var "$t")" ] || has_var=yes
 	[ -z "$(state_root_default "$t")" ] || has_default=yes
-	[ -z "$(ASSISTANT_PROC_ROOT="$ROOT_PROC" CODEX_HOME=/x XDG_DATA_HOME=/x GROK_HOME=/x KIRO_HOME=/x \
+	[ -z "$(ASSISTANT_PROC_ROOT="$ROOT_PROC" CODEX_HOME=/x XDG_DATA_HOME=/x GROK_HOME=/x KIRO_HOME=/x VIBE_HOME=/x \
 		pinned_state_root "$t" 5252 /x/session-state)" ] || records=yes
 	assert_eq "$t state-root table is consistent" "$has_var $has_var" "$has_default $records"
 done

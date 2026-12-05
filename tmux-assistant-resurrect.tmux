@@ -12,6 +12,8 @@
 # 7. Pi and Oh My Pi support via local session-file lookup (no hook required)
 # 8. Grok support via the ~/.grok/active_sessions.json registry (no hook required)
 # 9. Kiro CLI support via ~/.kiro/sessions/cli/<uuid>.lock files (no hook required)
+# 10. Mistral Vibe CLI support via $VIBE_HOME/logs/session/active/<uuid>.lock.json
+#     leases (no hook required)
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
