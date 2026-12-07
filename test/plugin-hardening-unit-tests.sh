@@ -428,6 +428,61 @@ else
     fail "quoted checkout path produces a valid tmux save hook"
 fi
 
+# Print word N of a hook value after the same eval tmux-resurrect applies.
+eval_hook_word() {
+    local n="$2"
+    eval "set -- $1"
+    printf '%s' "${!n:-}"
+}
+
+# A TPM install lives under $HOME, which is where hook_command defers "$HOME".
+# That must not leak into tmux options: tmux 3.4 reads every `$` back as `\$`,
+# and tmux-resurrect eval's the hook, so bash got the literal path
+# "$HOME/.../save-assistant-sessions.sh" and neither hook ever ran.
+TPM_HOME="$TEST_ROOT/tpm-home"
+mkdir -p "$TPM_HOME/.tmux/plugins"
+ln -s "$ROOT_DIR" "$TPM_HOME/.tmux/plugins/tmux-assistant-resurrect"
+TPM_TMUX_CALLS="$TEST_ROOT/tpm-tmux-calls"
+TMUX_CALLS="$TPM_TMUX_CALLS" HOME="$TPM_HOME" PATH="$FAKE_BIN:$PATH" \
+    "$UNDER_TEST" "$TPM_HOME/.tmux/plugins/tmux-assistant-resurrect/tmux-assistant-resurrect.tmux"
+for hook in save restore; do
+    hook_cmd=$(sed -n "s/^set-option -g @resurrect-hook-post-${hook}-all //p" "$TPM_TMUX_CALLS")
+    hook_script="$TPM_HOME/.tmux/plugins/tmux-assistant-resurrect/scripts/${hook}-assistant-sessions.sh"
+    case "$hook_cmd" in
+        *'$'*) fail "TPM install keeps \$ out of the tmux ${hook} hook (got '$hook_cmd')" ;;
+        *) pass "TPM install keeps \$ out of the tmux ${hook} hook" ;;
+    esac
+    # Expand the value exactly as tmux-resurrect's execute_hook does (eval),
+    # after the escaping tmux 3.4 applies on read-back.
+    read_back=${hook_cmd//\$/\\\$}
+    if [ "$(eval_hook_word "$read_back" 1)" = bash ] &&
+       [ "$(eval_hook_word "$read_back" 2)" = "$hook_script" ]; then
+        pass "TPM install ${hook} hook resolves to its script after tmux read-back"
+    else
+        fail "TPM install ${hook} hook resolves to its script after tmux read-back (got '$(eval_hook_word "$read_back" 2)')"
+    fi
+done
+
+# The same round trip through a real tmux server, when one is available, so a
+# tmux release that escapes differently is caught rather than assumed.
+if command -v tmux >/dev/null 2>&1; then
+    real_tmux=$(command -v tmux)
+    tmux_sock="tar-hardening-$$"
+    if env -u TMUX "$real_tmux" -L "$tmux_sock" -f /dev/null new-session -d 2>/dev/null; then
+        hook_cmd=$(sed -n 's/^set-option -g @resurrect-hook-post-save-all //p' "$TPM_TMUX_CALLS")
+        "$real_tmux" -L "$tmux_sock" set-option -g @resurrect-hook-post-save-all "$hook_cmd"
+        read_back=$("$real_tmux" -L "$tmux_sock" show-option -gqv @resurrect-hook-post-save-all)
+        "$real_tmux" -L "$tmux_sock" kill-server 2>/dev/null || true
+        assert_eq "TPM install save hook survives a real tmux read-back" \
+            "$TPM_HOME/.tmux/plugins/tmux-assistant-resurrect/scripts/save-assistant-sessions.sh" \
+            "$(eval_hook_word "$read_back" 2)"
+    else
+        skip "real tmux read-back of the save hook (tmux server would not start)"
+    fi
+else
+    skip "real tmux read-back of the save hook (tmux unavailable)"
+fi
+
 # Missing jq should be a true no-op for Claude configuration, rather than
 # creating an empty settings file that this invocation cannot safely update.
 NO_JQ_BIN="$TEST_ROOT/no-jq-bin"
