@@ -46,7 +46,10 @@ source "$REPO_DIR/test/lib-assert.sh"
 
 # PIDs are fake, so process start times are unknown and the stale-lease check
 # is advisory (reports "not stale"). The recycled-PID case is covered below by
-# overriding get_process_start_epoch.
+# overriding get_process_start_epoch. Stub it here so a real process that
+# happens to hold one of these low PIDs on the test machine (e.g. a CI runner
+# booted after the fixtures' dated leases) cannot make them look stale.
+get_process_start_epoch() { :; }
 SID_A="aaaaaaaa-1111-4111-8111-000000000001"
 SID_B="bbbbbbbb-2222-4222-8222-000000000002"
 SID_DEAD="dddddddd-4444-4444-8444-000000000004"
