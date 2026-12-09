@@ -1490,7 +1490,7 @@ get_vibe_session_from_lock() {
 	[ -n "$session_dir" ] || session_dir=$(vibe_session_dir "$child_pid")
 	[ -d "$session_dir/active" ] || return 0
 
-	local tree lock lock_pid sid key
+	local tree lock lock_pid sid key owned=0
 	local best_sid="" best_key=""
 	local -a locks=()
 	for lock in "$session_dir"/active/*.lock.json; do
@@ -1514,6 +1514,9 @@ get_vibe_session_from_lock() {
 		case "$tree" in *" $lock_pid "*) ;; *) continue ;; esac
 		# A recycled PID would otherwise adopt a dead session's stale lease.
 		_file_predates_process "$lock" "$lock_pid" && continue
+		# This process holds a live lease, so it is a lease-era vibe even if
+		# the payload check below rejects the session.
+		owned=1
 		# Resumability gate: the session payload must still exist.
 		_vibe_session_dir_exists "$session_dir" "$sid" || continue
 		# Several owned leases (an in-TUI session switch) -> newest wins.
@@ -1524,20 +1527,73 @@ get_vibe_session_from_lock() {
 			best_sid="$sid"
 		fi
 	done < <(_vibe_read_leases "${locks[@]}")
-	[ -n "$best_sid" ] && echo "$best_sid"
+	if [ -n "$best_sid" ]; then
+		echo "$best_sid"
+		return 0
+	fi
+	# 3: the tree owns a live lease but no resumable session (its payload is
+	# not written yet, or was deleted). The caller must not guess by cwd.
+	[ "$owned" -eq 0 ] || return 3
 	return 0
+}
+
+# Is this a headless `vibe -p/--prompt/--prompt-file` run? Those are one-shot
+# jobs, never a session to resume interactively. Walks the flattened argv after
+# the vibe/vibe-rs token and stops at the first positional (the interactive
+# INITIAL_PROMPT), so prompt text that happens to contain `-p` is not mistaken
+# for the flag. Values of known value-taking options are skipped.
+_vibe_is_headless() {
+	local args="$1" tok reglob="" started=0 skip_next=0
+	local value_flags=" ${OPTION_VALUE_FLAGS_FALLBACK_vibe:-} "
+	case "$-" in *f*) ;; *) reglob=1 ;; esac
+	set -f
+	# shellcheck disable=SC2086 # deliberate tokenization of flattened ps argv
+	set -- $args
+	[ -n "$reglob" ] && set +f
+	for tok in "$@"; do
+		if [ "$started" -eq 0 ]; then
+			case "${tok##*/}" in vibe | vibe-rs) started=1 ;; esac
+			continue
+		fi
+		# Skip an option's value, unless it is itself a flag: --resume takes
+		# an optional value, so `--resume -p ...` is the picker plus -p.
+		if [ "$skip_next" -eq 1 ]; then
+			skip_next=0
+			case "$tok" in -*) ;; *) continue ;; esac
+		fi
+		case "$tok" in
+		-p | --prompt | --prompt=* | --prompt-file | --prompt-file=* | -p?*) return 0 ;;
+		--) return 1 ;;
+		--*=*) ;;
+		-*)
+			case "$value_flags" in *" $tok "*) skip_next=1 ;; esac
+			;;
+		*) return 1 ;;
+		esac
+	done
+	return 1
 }
 
 get_vibe_session() {
 	local child_pid="$1"
 	local args="$2"
 	local pane_cwd="${3:-}"
-	local session_dir sid=""
+	# The cwd-scoped meta.json guess can misidentify a live session, so the
+	# batched resolver only allows it in pass 2 (after every candidate's
+	# PID-specific state was tried). Standalone callers keep it, as for claude.
+	local allow_deferred_fallback="${4:-1}"
+	local session_dir sid="" lease_rc=0
+
+	# Headless runs are not resumable sessions. Checked first: a lease or a
+	# cwd match would otherwise turn a one-shot `vibe -p` into an interactive
+	# resume of some session on restore.
+	_vibe_is_headless "$args" && return 0
+
 	session_dir=$(vibe_session_dir "$child_pid")
 
 	# Primary: the PID-keyed active lease. Keyed by PID, so two sessions in
 	# one cwd never collide and a bare `vibe` is covered.
-	sid=$(get_vibe_session_from_lock "$child_pid" "$session_dir")
+	sid=$(get_vibe_session_from_lock "$child_pid" "$session_dir") || lease_rc=$?
 	if [ -n "$sid" ]; then
 		echo "$sid"
 		return 0
@@ -1565,8 +1621,12 @@ get_vibe_session() {
 	fi
 
 	# Fallback 2 (deferred to resolver pass 2, cwd-scoped): newest session
-	# whose meta.json working_directory matches the pane cwd. Only reaches
-	# vibe versions that predate the active leases.
+	# whose meta.json working_directory matches the pane cwd. Only for vibe
+	# versions that predate the active leases: a process that holds a live
+	# lease (lease_rc 3) has a session of its own, just not a resumable one
+	# yet, and the newest session in its cwd is some other conversation.
+	[ "$allow_deferred_fallback" = "1" ] || return 0
+	[ "$lease_rc" -ne 3 ] || return 0
 	if [ -n "$pane_cwd" ] && [ -d "$session_dir" ]; then
 		local meta best_sid="" best_mtime="" mtime meta_sid meta_cwd
 		for meta in "$session_dir"/unified/*/meta.json "$session_dir"/session_*/meta.json; do
@@ -2965,7 +3025,7 @@ resolve_pane_candidates() {
 			agy) session_id=$(get_agy_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			grok) session_id=$(get_grok_session "$cand_pid" "$cand_args" || true) ;;
 			kiro) session_id=$(get_kiro_session "$cand_pid" "$cand_args" || true) ;;
-			vibe) session_id=$(get_vibe_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
+			vibe) session_id=$(get_vibe_session "$cand_pid" "$cand_args" "$pane_cwd" "$allow_deferred_fallback" || true) ;;
 			esac
 
 			if [ -n "$session_id" ]; then

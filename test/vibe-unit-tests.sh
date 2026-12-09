@@ -85,7 +85,9 @@ mk_unified "$SID_OLD" /work/c "2026-12-01 09:00:00"
 mk_unified "$SID_NEW" /work/c "2026-12-05 11:00:00"
 mk_lease "$SID_A" 102
 mk_lease "$SID_B" 202
-mk_lease "$SID_DEAD" 999
+# Dead owner: a PID no test queries. (999 is the "unrelated process" the
+# fallback tests resolve, so it must not own a lease itself.)
+mk_lease "$SID_DEAD" 990
 mk_lease "$SID_OLD" 302 "2026-12-01 09:00:00"
 mk_lease "$SID_NEW" 302 "2026-12-05 11:00:00"
 mk_lease "$SID_NODIR" 402
@@ -185,6 +187,37 @@ assert_eq "_vibe_session_dir_exists: legacy dir of another full UUID" "no" \
 assert_eq "_vibe_session_dir_exists: 8-hex prefix still matches" "yes" \
 	"$(_vibe_session_dir_exists "$SESS" 0468620a && echo yes || echo no)"
 rm -f "$SESS/active/$SID_TWIN.lock.json"
+
+echo "== cwd fallback is deferred to resolver pass 2 =="
+assert_eq "pass 1 (deferral off): no cwd guess" "" "$(get_vibe_session 999 'vibe' /work/a 0)"
+assert_eq "pass 2 (deferral on): cwd match"     "$SID_B" "$(get_vibe_session 999 'vibe' /work/a 1)"
+assert_eq "pass 1 still finds the lease"        "$SID_A" "$(get_vibe_session 100 'vibe' /work/a 0)"
+assert_eq "pass 1 still uses --resume argv"     "$SID_A" "$(get_vibe_session 999 "vibe --resume $SID_A" /work/a 0)"
+
+echo "== a live lease without its payload never falls back to a cwd guess =="
+# Repro: pane D holds a live lease whose payload is not written yet; another
+# session exists in the same cwd. Saving that other session would make restore
+# resume an unrelated conversation.
+assert_eq "owned lease, no payload, cwd match -> nothing (pass 2)" "" \
+	"$(get_vibe_session 400 'vibe' /work/a 1)"
+assert_eq "dead-PID lease does not block the pre-lease cwd fallback" "$SID_B" \
+	"$(get_vibe_session 999 'vibe' /work/a 1)"
+
+echo "== headless -p/--prompt runs are never resolved =="
+# Repro: `vibe -p task` holds no lease; an older session matches its cwd.
+assert_eq "vibe -p with cwd match -> nothing"   "" "$(get_vibe_session 999 'vibe -p do the thing' /work/a 1)"
+assert_eq "vibe --prompt= with cwd match"       "" "$(get_vibe_session 999 'vibe --prompt=hi' /work/a 1)"
+assert_eq "vibe --prompt-file with cwd match"   "" "$(get_vibe_session 999 'vibe --prompt-file /tmp/p' /work/a 1)"
+assert_eq "headless run holding a lease"        "" "$(get_vibe_session 100 'vibe --model m -p task' /work/a 1)"
+headless() { _vibe_is_headless "$1" && echo yes || echo no; }
+assert_eq "headless: -p after an option value"  "yes" "$(headless 'vibe --model devstral -p x')"
+assert_eq "headless: --resume picker then -p"   "yes" "$(headless 'vibe --resume -p x')"
+assert_eq "headless: attached -pfoo"            "yes" "$(headless 'vibe -pfoo')"
+assert_eq "headless: vibe-rs path"              "yes" "$(headless '/x/_bin/vibe-rs -p x')"
+assert_eq "not headless: bare vibe"             "no"  "$(headless 'vibe')"
+assert_eq "not headless: -p inside prompt text" "no"  "$(headless 'vibe fix the -p flag')"
+assert_eq "not headless: --resume id"           "no"  "$(headless "vibe --resume $SID_A")"
+assert_eq "not headless: after --"              "no"  "$(headless 'vibe -- -p')"
 
 echo "== stale lease from a recycled PID is ignored =="
 touch -d '2026-01-01 00:00:00' "$SESS/active/$SID_A.lock.json"
