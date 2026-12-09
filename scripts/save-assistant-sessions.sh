@@ -1420,10 +1420,24 @@ vibe_session_dir() {
 
 # Does a session payload for <sid> (full UUID or 8-hex prefix) still exist?
 # Restore resumes by ID, so a lease pointing at a deleted session must not win.
+# A full UUID needs its own payload: unified/<uuid>/, or a legacy
+# session_<ts>_<prefix>/ whose meta.json names that exact UUID. A different
+# session that merely shares the 8-hex prefix does not count. Only a bare
+# 8-hex ID (which vibe itself resolves by prefix) is matched by prefix.
 _vibe_session_dir_exists() {
-	local session_dir="$1" sid="$2" d
+	local session_dir="$1" sid="$2" d meta_sid
 	local prefix="${sid%%-*}"
-	[ -d "$session_dir/unified/$sid" ] && return 0
+	case "$sid" in
+	????????-????-????-????-????????????)
+		[ -d "$session_dir/unified/$sid" ] && return 0
+		for d in "$session_dir"/session_*"_$prefix"; do
+			[ -f "$d/meta.json" ] || continue
+			meta_sid=$(jq -r '.session_id // empty' "$d/meta.json" 2>/dev/null || true)
+			[ "$meta_sid" = "$sid" ] && return 0
+		done
+		return 1
+		;;
+	esac
 	for d in "$session_dir"/unified/"$prefix"-* "$session_dir"/session_*"_$prefix"; do
 		[ -d "$d" ] && return 0
 	done

@@ -162,6 +162,27 @@ assert_eq "pretty-printed lease is read" "$SID_PRETTY" "$(get_vibe_session 700 '
 assert_eq "malformed leases do not hide valid ones" "$SID_A" "$(get_vibe_session 100 'vibe')"
 rm -f "$SESS/active/00000000-truncated.lock.json" "$SESS/active/00000000-empty.lock.json"
 
+echo "== payload check: a full UUID needs its own payload, not a prefix sibling =="
+SID_TWIN="9f9f9f9f-8888-4888-8888-000000000008"   # shares SID_PRETTY's 8-hex prefix
+mk_lease "$SID_TWIN" 802
+ASSISTANT_PS_TABLE="$ASSISTANT_PS_TABLE
+800 1
+801 800
+802 801"
+assert_eq "lease for a deleted session with a prefix twin -> nothing" "" \
+	"$(get_vibe_session 800 'vibe')"
+assert_eq "_vibe_session_dir_exists: exact unified match" "yes" \
+	"$(_vibe_session_dir_exists "$SESS" "$SID_PRETTY" && echo yes || echo no)"
+assert_eq "_vibe_session_dir_exists: prefix twin is not a match" "no" \
+	"$(_vibe_session_dir_exists "$SESS" "$SID_TWIN" && echo yes || echo no)"
+assert_eq "_vibe_session_dir_exists: legacy meta names the full UUID" "yes" \
+	"$(_vibe_session_dir_exists "$SESS" "$SID_LEGACY" && echo yes || echo no)"
+assert_eq "_vibe_session_dir_exists: legacy dir of another full UUID" "no" \
+	"$(_vibe_session_dir_exists "$SESS" "0468620a-0000-4000-8000-000000000000" && echo yes || echo no)"
+assert_eq "_vibe_session_dir_exists: 8-hex prefix still matches" "yes" \
+	"$(_vibe_session_dir_exists "$SESS" 0468620a && echo yes || echo no)"
+rm -f "$SESS/active/$SID_TWIN.lock.json"
+
 echo "== stale lease from a recycled PID is ignored =="
 touch -d '2026-01-01 00:00:00' "$SESS/active/$SID_A.lock.json"
 assert_eq "lease older than the owning process" "" \
