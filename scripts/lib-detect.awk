@@ -19,8 +19,12 @@ function detect_tool(line) {
 	if (word[1] ~ /\/claude\/versions\/[0-9]/) first = "claude"
 	tool_at = 1
 	if (first == "claude" || first == "copilot" || first == "opencode" ||
-	    first == "codex" || first == "pi" || first == "omp" || first == "grok" || first == "agy") {
+	    first == "codex" || first == "pi" || first == "omp" || first == "grok" ||
+	    first == "agy" || first == "vibe" || first == "vibe-rs") {
 		tool = first
+		# Vibe's uv shim execs the versioned `vibe-rs` binary; both map to
+		# the canonical tool name `vibe`. See detect_tool in lib-detect.sh.
+		if (first == "vibe-rs") tool = "vibe"
 	} else if (first == "cursor-agent") {
 		tool = "cursor"
 	} else if (first == "kiro-cli") {
@@ -39,8 +43,11 @@ function detect_tool(line) {
 			tool = "cursor"
 		} else if (tool == "agent" && word[3] == "--use-system-ca" && word[4] ~ /\/index\.js$/) {
 			tool = "cursor"
+		} else if (tool == "vibe-rs") {
+			tool = "vibe"
 		} else if (!(tool == "claude" || tool == "copilot" || tool == "opencode" ||
-		             tool == "codex" || tool == "pi" || tool == "omp" || tool == "grok" || tool == "agy")) return ""
+		             tool == "codex" || tool == "pi" || tool == "omp" || tool == "grok" ||
+		             tool == "agy" || tool == "vibe")) return ""
 		tool_at = 2
 	} else {
 		return ""

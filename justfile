@@ -734,6 +734,10 @@ test-grok:
 test-kiro:
     @"${TEST_BASH:-bash}" "{{repo_dir}}/test/kiro-unit-tests.sh"
 
+# Run hermetic Mistral Vibe CLI unit tests (no Docker / no vibe binary needed)
+test-vibe:
+    @"${TEST_BASH:-bash}" "{{repo_dir}}/test/vibe-unit-tests.sh"
+
 # Run hermetic Cursor Agent CLI tests (no binary or login required)
 test-cursor:
     @"${TEST_BASH:-bash}" "{{repo_dir}}/test/cursor-unit-tests.sh"

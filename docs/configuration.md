@@ -10,7 +10,7 @@ line. A few are environment variables, noted where they apply.
 Native hook/plugin installers are enabled by default. To disable an individual
 installer, put its option before TPM's `run` line in `~/.tmux.conf`:
 
-```tmux
+```bash
 set -g @assistant-resurrect-claude 'off'
 set -g @assistant-resurrect-cursor 'off'
 set -g @assistant-resurrect-opencode 'off'
@@ -130,7 +130,7 @@ to `assistant-sessions.json`. On restore, variables listed in
 VIRTUAL_ENV='/home/user/.venv' claude --resume <session-id>
 ```
 
-**Tools without a session hook** (Copilot, Codex, Pi, Oh My Pi, Grok, Antigravity CLI, Kiro CLI) have no state file
+**Tools without a session hook** (Copilot, Codex, Pi, Oh My Pi, Grok, Antigravity CLI, Kiro CLI, Mistral Vibe) have no state file
 to capture from at launch. On **Linux and WSL**, the save hook instead reads the
 configured variables straight from each detected assistant's environment via
 `/proc/<pid>/environ`, so values like `CODEX_HOME` survive a restart. Only the
@@ -159,6 +159,24 @@ was found in, so the plugin pins that directory automatically, with no
 | OpenCode | `XDG_DATA_HOME` | `~/.local/share` |
 | Grok | `GROK_HOME` | `~/.grok` |
 | Kiro CLI | `KIRO_HOME` | `~/.kiro` |
+| Mistral Vibe | `VIBE_HOME` | `~/.vibe` |
+
+Mistral Vibe can additionally relocate just the session directory. The save
+hook honors only the environment variable `VIBE_SESSION_LOGGING_SAVE_DIR`,
+read from the Vibe process the same way (Linux/WSL), then the hook's
+environment. A `session_logging.save_dir` set only in Vibe's `config.toml` is
+**not** read: those sessions are detected but not resolved. Set the
+environment variable instead, or keep the default location under `VIBE_HOME`.
+
+The pinned root above is `VIBE_HOME` only; the save-dir override is not
+recorded in the sidecar. If it is set in the tmux server's environment the
+restored process inherits it. If it is set only in the shell that started
+`vibe`, add it to `@assistant-resurrect-capture-env` so restore replays it
+(capture reads `/proc`, so this works on Linux/WSL only):
+
+```bash
+set -g @assistant-resurrect-capture-env 'VIBE_SESSION_LOGGING_SAVE_DIR'
+```
 
 On save, the directory is resolved the same way the session lookup resolves it:
 the assistant process's own value (Linux/WSL, via `/proc`), then the tmux

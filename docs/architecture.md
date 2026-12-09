@@ -10,7 +10,7 @@ For the reasoning behind these choices, see [design principles](design-principle
 SAVE (every 5 min + manual prefix+Ctrl-s)
   tmux-resurrect saves pane layouts
     -> post-save hook inspects child processes of each pane
-    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli)
+    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli, vibe/vibe-rs)
     -> extracts session IDs via native hooks/plugins/process args
     -> writes assistant-sessions.json in tmux-resurrect's save dir
 
@@ -29,6 +29,7 @@ RESTORE (on tmux start or manual prefix+Ctrl-r)
          grok --resume <session-id>
          kiro-cli chat --resume-id <session-id>
          agy --conversation <session-id>
+         vibe --resume <session-id>
 ```
 
 ## Save hook (`scripts/save-assistant-sessions.sh`)

@@ -491,6 +491,22 @@ else
 	fail "Kiro focused unit suite"
 fi
 
+# --- Focused Mistral Vibe CLI session tests ---
+
+suite "vibe_unit"
+echo ""
+echo "=== Focused Mistral Vibe CLI session tests ==="
+echo ""
+
+vibe_unit_output=""
+if vibe_unit_output=$("${TEST_BASH:-bash}" "$REPO_DIR/test/vibe-unit-tests.sh" 2>&1); then
+	echo "$vibe_unit_output"
+	pass "Vibe focused unit suite"
+else
+	echo "$vibe_unit_output"
+	fail "Vibe focused unit suite"
+fi
+
 # --- Shared replay policy (drop-flags / drop-env) tests ---
 
 suite "replay_policy_unit"

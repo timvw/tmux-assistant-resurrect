@@ -6,7 +6,7 @@
 
 | Symptom | Check |
 |---------|-------|
-| Save finds 0 sessions | Run `ps -eo pid= -o ppid= -o args= \| grep -E 'claude\|agent\|copilot\|opencode\|codex\|pi\|omp\|grok\|agy\|kiro-cli'` to verify assistants are running |
+| Save finds 0 sessions | Run `ps -eo pid= -o ppid= -o args= \| grep -E 'claude\|agent\|copilot\|opencode\|codex\|pi\|omp\|grok\|agy\|kiro-cli\|vibe'` to verify assistants are running |
 | Session ID missing for Claude | Verify the hook is installed: `jq '.hooks.SessionStart' ~/.claude/settings.json` |
 | Session ID missing, hook *is* installed | Check `assistant-save.log` — a `no session ID available` line names the state file it looked for. If that directory is empty but `ls ~/.local/state/tmux-assistant-resurrect` elsewhere is not, the two sides disagree on the path; see [State directory](configuration.md#state-directory) |
 | Session ID missing for Cursor Agent CLI | Verify the hook is installed: `jq '.hooks.sessionStart' ~/.cursor/hooks.json`, and that `@assistant-resurrect-cursor` is not `off`. Only the `agent`/`cursor-agent` CLI is tracked, not Cursor Desktop |
@@ -17,6 +17,7 @@
 | Session ID missing for Grok | Verify `~/.grok/active_sessions.json` exists and contains an entry with your Grok process's PID: `jq '.[] \| select(.pid == <PID>)' ~/.grok/active_sessions.json`. If you set `GROK_HOME`, the save hook reads it from the Grok process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g GROK_HOME ...`) |
 | Session ID missing for Kiro CLI | Find the lock-holding PID under the pane (`ps -eo pid,ppid,args`): `kiro-cli-chat acp` in the default TUI, the `bun` TUI process with `--v3`. Check it appears in a lock: `grep -l '"pid":<PID>,' "${KIRO_HOME:-$HOME/.kiro}"/sessions/cli/*.lock "${KIRO_HOME:-$HOME/.kiro}"/sessions/*/sess_*/.lock` (use the Kiro process's `KIRO_HOME` if your shell does not have it). The matching metadata (`cli/<uuid>.json` or `sess_<uuid>/session.json`) must exist too. If you set `KIRO_HOME`, the save hook reads it from the process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g KIRO_HOME ...`). `--classic`/`--legacy-ui` panes keep no lock and cannot be resolved |
 | Session ID missing for Antigravity CLI | agy is resolved from the log file its process has open. A brand-new, still-empty conversation has no selection event yet and is skipped by design; launching with `--conversation <UUID>` also works. See [Antigravity CLI](assistants.md#antigravity-cli-agy) |
+| Session ID missing for Mistral Vibe | Find the `vibe-app-server` PID under the pane (`ps -eo pid,ppid,args`) and check a lease names it: `grep -l "\"process_id\":<PID>" "${VIBE_HOME:-$HOME/.vibe}"/logs/session/active/*.lock.json`, and that the session payload exists under `logs/session/unified/<uuid>/` (or a legacy `session_<ts>_<hex>/`). If you set `VIBE_HOME`, the save hook reads it from the process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g VIBE_HOME ...`) |
 | Session ID missing for Oh My Pi | The primary method is a terminal breadcrumb under `$XDG_STATE_HOME/omp` (or `~/.local/state/omp`); verify the pane tty matches the breadcrumb file. Fallback is `--resume` / `-r` / `--restore` in process args. `--session-dir` or `--profile` scoped JSONL lookup is also used when those flags are present |
 | Codex/OpenCode/Pi session ID missing (python3 methods) | The save hook auto-detects `python3` in common locations. If your setup uses a non-standard path, set it in tmux: `set-environment -g PATH "/your/python3/dir:$PATH"` |
 | Restore launches but assistant says "session not found" | The session ID may have expired. This is normal — start a fresh session and the next save will pick up the new ID |
@@ -67,6 +68,18 @@
   UI (`--classic`/`--legacy-ui`) keeps its conversations in a SQLite database
   with no per-process lock, so its panes are detected but not resolved and are
   not resumed. `--agent-engine v1` and macOS have not been tested.
+- **Mistral Vibe scope**: Verified with vibe 3.2.1 on Linux. The
+  `$VIBE_HOME/logs/session/active/<uuid>.lock.json` lease layout is an observed
+  contract, not a documented interface, so a Vibe update may require changes
+  here. Vibe versions that predate the leases are covered only by the
+  cwd-scoped `meta.json` fallback, which is deferred and stays ambiguous when
+  two sessions share one folder. A Vibe that holds a live lease never falls
+  back to that guess, so a brand-new session whose files are not written yet
+  is skipped for that save rather than saved as another conversation. Headless
+  `vibe -p`/`--prompt`/`--prompt-file` runs are detected but never resolved or
+  resumed. `session_logging.save_dir` in `config.toml` is not read; see
+  [configuration](configuration.md) for the `VIBE_SESSION_LOGGING_SAVE_DIR`
+  alternative.
 - **OpenCode v1 session switches**: the v1 plugin cannot see which session the
   TUI shows, so a session you switched to is only recorded once you send a
   message in it. Switch and only read, and the restore reopens the session you

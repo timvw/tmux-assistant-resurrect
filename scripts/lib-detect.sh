@@ -25,6 +25,10 @@
 # entry points count: bare `kiro-cli`, `kiro-cli chat ...`, or `kiro-cli -<flag>`.
 # Other subcommands (login, settings, mcp, ...) and the internal
 # `kiro-cli-chat` children are not interactive sessions.
+# Mistral Vibe's launcher is `vibe` (a uv shim), which execs the versioned
+# `vibe-rs` binary; both map to the canonical tool name `vibe`. The
+# `vibe-app-server` child is python and needs no separate pattern: the pane's
+# tree always contains the launcher.
 # Excludes: opencode run ... (LSP subprocesses), omp __omp_worker_* subprocesses
 detect_tool() {
 	local args="$1"
@@ -69,6 +73,10 @@ detect_tool() {
 		tool="kiro"
 		shift
 		;;
+	vibe | vibe-rs)
+		tool="vibe"
+		shift
+		;;
 	agent)
 		# `agent` is too generic to accept by name alone. Cursor's current
 		# launcher exposes this stable runtime prefix in the process argv.
@@ -81,6 +89,7 @@ detect_tool() {
 		[ "$#" -gt 1 ] || return 0
 		case "${2##*/}" in
 		claude | copilot | opencode | codex | pi | omp | grok | agy) tool="${2##*/}" ;;
+		vibe | vibe-rs) tool="vibe" ;;
 		cursor-agent) tool="cursor" ;;
 		agent)
 			[ "${3:-}" = "--use-system-ca" ] || return 0
