@@ -13,7 +13,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT INT TERM
+# End-of-run sentinel: a suite that stops early (a parse error, an unexpected
+# exit) must fail loudly. bash 3.2 can abort mid-file on a parse error and still
+# exit 0, which once let this suite report success after running 39 of 49
+# assertions.
+REACHED_END=0
+_vibe_suite_exit() {
+	local rc=$?
+	rm -rf "$SANDBOX"
+	if [ "$REACHED_END" != 1 ]; then
+		echo "vibe unit tests: FAILED -- the suite stopped before its last assertion" >&2
+		exit 1
+	fi
+	exit "$rc"
+}
+trap _vibe_suite_exit EXIT
+trap 'exit 1' INT TERM
 export VIBE_HOME="$SANDBOX/.vibe"
 export TMUX_RESURRECT_DIR="$SANDBOX/resurrect"
 export TMUX_ASSISTANT_RESURRECT_DIR="$SANDBOX/state"
@@ -168,18 +183,17 @@ assert_eq "state root default" "$HOME/.vibe" "$(state_root_default vibe)"
 
 echo "== extract_cli_args: session selectors and headless modes are stripped =="
 # Seed the help cache so the test does not depend on a vibe binary on PATH.
-_TOOL_HELP_vibe="$(cat <<'HELP'
-Usage: vibe [OPTIONS] [INITIAL_PROMPT]
-  -c, --continue          Continue this folder's last session
+# A plain single-quoted string, not $(cat <<'HELP' ...): bash 3.2 mis-parses a
+# quote character inside a heredoc nested in a command substitution.
+_TOOL_HELP_vibe='Usage: vibe [OPTIONS] [INITIAL_PROMPT]
+  -c, --continue          Continue the last session in this folder
       --resume [<RESUME>] Resume a session
   -p, --prompt [<PROMPT>] Headless mode
       --prompt-file <PATH>
       --model <ALIAS>
       --agent <NAME>
       --add-dir <ADD_DIR>
-      --auto-approve
-HELP
-)"
+      --auto-approve'
 assert_eq "keeps flags, drops --resume <id>" "--model devstral --auto-approve" \
 	"$(extract_cli_args vibe "vibe --model devstral --resume $SID_A --auto-approve")"
 assert_eq "drops --resume=<id>" "--model devstral" \
@@ -201,6 +215,7 @@ assert_eq "bare vibe -> empty" "" "$(extract_cli_args vibe "vibe")"
 assert_eq "vibe-rs launcher path stripped" "--auto-approve" \
 	"$(extract_cli_args vibe "/x/_bin/vibe-rs --resume aaaaaaaa --auto-approve")"
 
+REACHED_END=1
 echo
 echo "vibe unit tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
