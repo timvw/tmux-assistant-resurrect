@@ -1433,6 +1433,7 @@ _vibe_session_dir_exists() {
 		for d in "$session_dir"/session_*"_$prefix"; do
 			[ -f "$d/meta.json" ] || continue
 			meta_sid=$(jq -r '.session_id // empty' "$d/meta.json" 2>/dev/null || true)
+			meta_sid="${meta_sid%$'\r'}"
 			[ "$meta_sid" = "$sid" ] && return 0
 		done
 		return 1
@@ -1460,6 +1461,7 @@ _vibe_resolve_full_id() {
 	for d in "$session_dir"/session_*"_$id"; do
 		[ -d "$d" ] || continue
 		full=$(jq -r '.session_id // empty' "$d/meta.json" 2>/dev/null || true)
+		full="${full%$'\r'}"
 		[ -n "$full" ] && { echo "$full"; return 0; }
 	done
 	# Unknown layout: keep the prefix as-is rather than drop the session.
@@ -1467,21 +1469,14 @@ _vibe_resolve_full_id() {
 	return 0
 }
 
-# `<file>\t<process_id>\t<session_id>` for each well-formed lease, parsed with
-# jq so the lease's formatting (single-line or pretty-printed) does not matter.
-# One jq call for all leases; a single truncated or malformed lease makes jq
-# stop, so only then is each file parsed on its own and the bad ones skipped.
-_vibe_read_leases() {
-	local filter='select(type == "object" and (.process_id | type) == "number" and (.session_id | type) == "string") | [input_filename, (.process_id | tostring), .session_id] | @tsv'
-	local out lock
-	if out=$(jq -r "$filter" "$@" 2>/dev/null); then
-		printf '%s\n' "$out"
-		return 0
-	fi
-	for lock in "$@"; do
-		jq -r "$filter" "$lock" 2>/dev/null || true
-	done
-	return 0
+# `<process_id>\t<session_id>` for one well-formed lease, parsed with jq so the
+# lease's formatting (single-line or pretty-printed) does not matter. Each
+# lease is parsed on its own, so a truncated or malformed one is skipped
+# without hiding the others, and the caller keeps the file name from its own
+# glob rather than jq's input_filename (a native Windows jq reports a
+# converted path there, and @tsv would double its backslashes).
+_vibe_read_lease() {
+	jq -r 'select(type == "object" and (.process_id | type) == "number" and (.session_id | type) == "string") | [(.process_id | tostring), .session_id] | @tsv' "$1" 2>/dev/null || true
 }
 
 get_vibe_session_from_lock() {
@@ -1498,35 +1493,39 @@ get_vibe_session_from_lock() {
 	done
 	[ "${#locks[@]}" -gt 0 ] || return 0
 	tree=$(_process_tree_pids "$child_pid")
-	while IFS=$'\t' read -r lock lock_pid sid; do
-		[ -n "$lock" ] || continue
-		case "$sid" in
-		????????-????-????-????-????????????) ;;
-		????????)
+	for lock in "${locks[@]}"; do
+		while IFS=$'\t' read -r lock_pid sid; do
+			# A native Windows jq ends each line with CRLF.
+			sid="${sid%$'\r'}"
+			[ -n "$lock_pid" ] || continue
 			case "$sid" in
-			*[!0-9a-fA-F]*) continue ;;
+			????????-????-????-????-????????????) ;;
+			????????)
+				case "$sid" in
+				*[!0-9a-fA-F]*) continue ;;
+				esac
+				;;
+			*) continue ;;
 			esac
-			;;
-		*) continue ;;
-		esac
-		# Only leases owned by this pane's process tree: a SIGKILLed vibe
-		# leaves its lease behind, and an unrelated pane must not adopt it.
-		case "$tree" in *" $lock_pid "*) ;; *) continue ;; esac
-		# A recycled PID would otherwise adopt a dead session's stale lease.
-		_file_predates_process "$lock" "$lock_pid" && continue
-		# This process holds a live lease, so it is a lease-era vibe even if
-		# the payload check below rejects the session.
-		owned=1
-		# Resumability gate: the session payload must still exist.
-		_vibe_session_dir_exists "$session_dir" "$sid" || continue
-		# Several owned leases (an in-TUI session switch) -> newest wins.
-		key=$(_file_recency_key "$lock")
-		[ -n "$key" ] || continue
-		if [ -z "$best_sid" ] || [[ "$key" > "$best_key" ]]; then
-			best_key="$key"
-			best_sid="$sid"
-		fi
-	done < <(_vibe_read_leases "${locks[@]}")
+			# Only leases owned by this pane's process tree: a SIGKILLed vibe
+			# leaves its lease behind, and an unrelated pane must not adopt it.
+			case "$tree" in *" $lock_pid "*) ;; *) continue ;; esac
+			# A recycled PID would otherwise adopt a dead session's stale lease.
+			_file_predates_process "$lock" "$lock_pid" && continue
+			# This process holds a live lease, so it is a lease-era vibe even if
+			# the payload check below rejects the session.
+			owned=1
+			# Resumability gate: the session payload must still exist.
+			_vibe_session_dir_exists "$session_dir" "$sid" || continue
+			# Several owned leases (an in-TUI session switch) -> newest wins.
+			key=$(_file_recency_key "$lock")
+			[ -n "$key" ] || continue
+			if [ -z "$best_sid" ] || [[ "$key" > "$best_key" ]]; then
+				best_key="$key"
+				best_sid="$sid"
+			fi
+		done < <(_vibe_read_lease "$lock")
+	done
 	if [ -n "$best_sid" ]; then
 		echo "$best_sid"
 		return 0
@@ -1634,6 +1633,8 @@ get_vibe_session() {
 			meta_sid=""
 			meta_cwd=""
 			IFS=$'\t' read -r meta_sid meta_cwd < <(jq -r '[.session_id // empty, .environment.working_directory // empty] | @tsv' "$meta" 2>/dev/null || true)
+			# A native Windows jq ends the line with CRLF.
+			meta_cwd="${meta_cwd%$'\r'}"
 			[ "$meta_cwd" = "$pane_cwd" ] || continue
 			[ -n "$meta_sid" ] || continue
 			mtime=$(_file_mtime_epoch "$meta")
