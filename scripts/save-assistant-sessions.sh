@@ -1551,6 +1551,15 @@ get_vibe_session() {
 	if [[ "$args" =~ $id_re ]]; then
 		sid="${BASH_REMATCH[1]}"
 		sid=$(_vibe_resolve_full_id "$session_dir" "$sid")
+		# A full UUID must still have its payload, the same gate the lease
+		# path applies: otherwise a session deleted while its pane kept
+		# running is saved and restore tries to resume it. An unexpanded
+		# 8-hex prefix (unknown layout) is kept rather than dropped.
+		case "$sid" in
+		????????-????-????-????-????????????)
+			_vibe_session_dir_exists "$session_dir" "$sid" || return 0
+			;;
+		esac
 		[ -n "$sid" ] && echo "$sid"
 		return 0
 	fi

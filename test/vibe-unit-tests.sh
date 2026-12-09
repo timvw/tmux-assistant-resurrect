@@ -140,6 +140,9 @@ assert_eq "argv --resume= full uuid"       "$SID_A" "$(get_vibe_session 999 "vib
 assert_eq "argv --resume 8-hex expands"    "$SID_A" "$(get_vibe_session 999 "vibe-rs --resume aaaaaaaa")"
 assert_eq "argv --resume bare picker"      ""       "$(get_vibe_session 999 'vibe --resume')"
 assert_eq "argv non-hex after --resume"    ""       "$(get_vibe_session 999 'vibe --resume ../etc')"
+assert_eq "argv --resume deleted full uuid"  ""       "$(get_vibe_session 999 "vibe --resume $SID_NODIR")"
+assert_eq "argv deleted uuid: no cwd guess" ""       "$(get_vibe_session 999 "vibe --resume $SID_NODIR" /work/a 1)"
+assert_eq "argv unknown 8-hex prefix kept"  "12345678" "$(get_vibe_session 999 'vibe --resume 12345678')"
 assert_eq "lock wins over argv"            "$SID_A" "$(get_vibe_session 100 "vibe --resume $SID_B")"
 
 echo "== get_vibe_session: cwd-scoped meta.json fallback (pass 2) =="
