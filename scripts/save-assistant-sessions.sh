@@ -1392,8 +1392,8 @@ get_kiro_session() {
 # `vibe` (the uv shim) execs `vibe-rs`, which spawns `vibe-app-server`; the
 # pane's tree always contains the launcher, so detection matches vibe/vibe-rs.
 # Sessions live under $VIBE_HOME/logs/session (VIBE_HOME default ~/.vibe;
-# the session_logging.save_dir config / VIBE_SESSION_LOGGING_SAVE_DIR env
-# relocates the whole directory). Every running session takes a PID-keyed
+# the VIBE_SESSION_LOGGING_SAVE_DIR env relocates the whole directory; the
+# equivalent session_logging.save_dir in config.toml is not read here). Every running session takes a PID-keyed
 # lease at logs/session/active/<uuid>.lock.json:
 #   {"acquired_at":"...","lease_version":1,"process_id":<pid>,"session_id":"<uuid>"}
 # where process_id is the vibe-app-server PID, a child of vibe-rs (verified

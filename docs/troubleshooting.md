@@ -73,8 +73,13 @@
   contract, not a documented interface, so a Vibe update may require changes
   here. Vibe versions that predate the leases are covered only by the
   cwd-scoped `meta.json` fallback, which is deferred and stays ambiguous when
-  two sessions share one folder. Headless `vibe -p` runs are detected but not
-  resumed as sessions.
+  two sessions share one folder. A Vibe that holds a live lease never falls
+  back to that guess, so a brand-new session whose files are not written yet
+  is skipped for that save rather than saved as another conversation. Headless
+  `vibe -p`/`--prompt`/`--prompt-file` runs are detected but never resolved or
+  resumed. `session_logging.save_dir` in `config.toml` is not read; see
+  [configuration](configuration.md) for the `VIBE_SESSION_LOGGING_SAVE_DIR`
+  alternative.
 - **OpenCode v1 session switches**: the v1 plugin cannot see which session the
   TUI shows, so a session you switched to is only recorded once you send a
   message in it. Switch and only read, and the restore reopens the session you
