@@ -1453,25 +1453,39 @@ _vibe_resolve_full_id() {
 	return 0
 }
 
+# `<file>\t<process_id>\t<session_id>` for each well-formed lease, parsed with
+# jq so the lease's formatting (single-line or pretty-printed) does not matter.
+# One jq call for all leases; a single truncated or malformed lease makes jq
+# stop, so only then is each file parsed on its own and the bad ones skipped.
+_vibe_read_leases() {
+	local filter='select(type == "object" and (.process_id | type) == "number" and (.session_id | type) == "string") | [input_filename, (.process_id | tostring), .session_id] | @tsv'
+	local out lock
+	if out=$(jq -r "$filter" "$@" 2>/dev/null); then
+		printf '%s\n' "$out"
+		return 0
+	fi
+	for lock in "$@"; do
+		jq -r "$filter" "$lock" 2>/dev/null || true
+	done
+	return 0
+}
+
 get_vibe_session_from_lock() {
 	local child_pid="$1"
 	local session_dir="${2:-}"
 	[ -n "$session_dir" ] || session_dir=$(vibe_session_dir "$child_pid")
 	[ -d "$session_dir/active" ] || return 0
 
-	local tree lock content lock_pid sid key
+	local tree lock lock_pid sid key
 	local best_sid="" best_key=""
-	local pid_re='"process_id"[[:space:]]*:[[:space:]]*([0-9]+)'
-	local sid_re='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
-	tree=$(_process_tree_pids "$child_pid")
+	local -a locks=()
 	for lock in "$session_dir"/active/*.lock.json; do
-		[ -f "$lock" ] || continue
-		content=""
-		IFS= read -r content <"$lock" 2>/dev/null || [ -n "$content" ] || continue
-		[[ "$content" =~ $pid_re ]] || continue
-		lock_pid="${BASH_REMATCH[1]}"
-		[[ "$content" =~ $sid_re ]] || continue
-		sid="${BASH_REMATCH[1]}"
+		[ -f "$lock" ] && locks+=("$lock")
+	done
+	[ "${#locks[@]}" -gt 0 ] || return 0
+	tree=$(_process_tree_pids "$child_pid")
+	while IFS=$'\t' read -r lock lock_pid sid; do
+		[ -n "$lock" ] || continue
 		case "$sid" in
 		????????-????-????-????-????????????) ;;
 		????????)
@@ -1495,7 +1509,7 @@ get_vibe_session_from_lock() {
 			best_key="$key"
 			best_sid="$sid"
 		fi
-	done
+	done < <(_vibe_read_leases "${locks[@]}")
 	[ -n "$best_sid" ] && echo "$best_sid"
 	return 0
 }

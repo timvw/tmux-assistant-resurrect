@@ -147,6 +147,21 @@ assert_eq "legacy meta match, newest wins" "$SID_LEGACY2" "$(get_vibe_session 99
 assert_eq "unified meta match, newest wins" "$SID_B"     "$(get_vibe_session 999 'vibe' /work/a)"
 assert_eq "no cwd match -> nothing"        ""             "$(get_vibe_session 999 'vibe' /nowhere)"
 
+echo "== lease parsing: pretty-printed and malformed leases =="
+SID_PRETTY="9f9f9f9f-7777-4777-8777-000000000007"
+mk_unified "$SID_PRETTY" /work/pretty
+printf '{\n  "acquired_at": "2026-12-05T10:00:00.000Z",\n  "lease_version": 1,\n  "process_id": 702,\n  "session_id": "%s"\n}\n' \
+	"$SID_PRETTY" >"$SESS/active/$SID_PRETTY.lock.json"
+printf '{"process_id": 702, "session_id": ' >"$SESS/active/00000000-truncated.lock.json"
+printf '' >"$SESS/active/00000000-empty.lock.json"
+ASSISTANT_PS_TABLE="$ASSISTANT_PS_TABLE
+700 1
+701 700
+702 701"
+assert_eq "pretty-printed lease is read" "$SID_PRETTY" "$(get_vibe_session 700 'vibe')"
+assert_eq "malformed leases do not hide valid ones" "$SID_A" "$(get_vibe_session 100 'vibe')"
+rm -f "$SESS/active/00000000-truncated.lock.json" "$SESS/active/00000000-empty.lock.json"
+
 echo "== stale lease from a recycled PID is ignored =="
 touch -d '2026-01-01 00:00:00' "$SESS/active/$SID_A.lock.json"
 assert_eq "lease older than the owning process" "" \
