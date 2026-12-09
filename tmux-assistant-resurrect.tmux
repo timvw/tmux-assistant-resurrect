@@ -49,6 +49,16 @@ hook_command() {
     esac
 }
 
+# Hook command for a tmux option. Unlike hook_command, never defer $HOME: tmux
+# 3.4 escapes every `$` when an option is read back (`show-option -v` and
+# `#{...}` both return `\$`), and tmux-resurrect runs its hooks through `eval`,
+# so a deferred `"$HOME"` reaches bash as the literal path "$HOME/..." and the
+# hook never runs. Nothing is lost by expanding now: this entrypoint sets the
+# option afresh on every tmux start, so the path is never shared across machines.
+tmux_hook_command() {
+    printf 'bash %s' "$(shell_quote "$1")"
+}
+
 # --- tmux settings ---
 
 # Do NOT set @resurrect-capture-pane-contents here — that is the user's choice.
@@ -68,8 +78,8 @@ fi
 # @assistant-resurrect-relaunch-allow-file may override the default voucher
 # beside tmux-resurrect's save files. Leaving it unset keeps save-dir discovery
 # dynamic when users change @resurrect-dir.
-tmux set-option -g @resurrect-hook-post-save-all "$(hook_command "${CURRENT_DIR}/scripts/save-assistant-sessions.sh")"
-tmux set-option -g @resurrect-hook-post-restore-all "$(hook_command "${CURRENT_DIR}/scripts/restore-assistant-sessions.sh")"
+tmux set-option -g @resurrect-hook-post-save-all "$(tmux_hook_command "${CURRENT_DIR}/scripts/save-assistant-sessions.sh")"
+tmux set-option -g @resurrect-hook-post-restore-all "$(tmux_hook_command "${CURRENT_DIR}/scripts/restore-assistant-sessions.sh")"
 # Respect user's @continuum-save-interval if already set
 if [ -z "$(tmux show-option -gqv @continuum-save-interval)" ]; then
     tmux set-option -g @continuum-save-interval '5'
