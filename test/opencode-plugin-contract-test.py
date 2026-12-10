@@ -113,13 +113,20 @@ def preinstall_plugin_sdk(home, version):
     """
     config = home / ".config/opencode"
     config.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
+    # Ignore npm settings inherited from the caller (npm_config_global would
+    # install somewhere else and still succeed).
+    env = {k: v for k, v in os.environ.items() if not k.lower().startswith("npm_config_")}
+    result = subprocess.run(
         ["npm", "install", "--prefix", str(config), "--no-audit", "--no-fund", "--ignore-scripts",
          f"@opencode-ai/plugin@{version.split()[-1].lstrip('v')}"],
-        check=True,
+        env=env,
         capture_output=True,
+        text=True,
         timeout=180,
     )
+    if result.returncode != 0:
+        raise AssertionError(f"Plugin SDK preinstall failed:\n{result.stdout}{result.stderr}")
+    assert (config / "node_modules/@opencode-ai/plugin/package.json").is_file(), "Plugin SDK was not installed"
 
 
 def install(env):
