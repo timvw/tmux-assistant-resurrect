@@ -100,6 +100,28 @@ def server(binary, home, env):
                 proc.wait(timeout=10)
 
 
+def preinstall_plugin_sdk(home, version):
+    """Install the plugin SDK that V1 would otherwise fetch on its first start.
+
+    With any file in its plugins directory, V1 npm-installs @opencode-ai/plugin
+    into its config directory before it serves a request. On a fresh home that
+    in-process install now stalls for a minute or more, or never finishes (also
+    with a one-line plugin, so not because of the tracker), and "V1 ready" timed
+    out on macOS CI from early December 2026 with pinned binaries. Installing the same pinned version beforehand,
+    with plain npm, keeps network bootstrap out of the timed contract while V1
+    still loads the tracker from its own plugins directory.
+    """
+    config = home / ".config/opencode"
+    config.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["npm", "install", "--prefix", str(config), "--no-audit", "--no-fund", "--ignore-scripts",
+         f"@opencode-ai/plugin@{version.split()[-1].lstrip('v')}"],
+        check=True,
+        capture_output=True,
+        timeout=180,
+    )
+
+
 def install(env):
     subprocess.run(
         ["bash", str(REPO / "tmux-assistant-resurrect.tmux")],
@@ -141,6 +163,8 @@ def run(v1, v2, root):
     env = environment(home, v1)
     version = subprocess.check_output([str(v1), "--version"], env=env, text=True, timeout=20).strip()
     assert version.startswith(("1.", "v1.", "opencode v1.")), version
+    v1_version = version
+    preinstall_plugin_sdk(home, v1_version)
     install(env)
     plugin = home / ".config/opencode/plugins/session-tracker.js"
     assert plugin.is_symlink(), "V1 tracker was not installed"
@@ -265,6 +289,7 @@ def run(v1, v2, root):
     # it. A fresh home: V2 has migrated the database in the one above.
     home = root / "v1-beside-v2"
     env = environment(home, v1)
+    preinstall_plugin_sdk(home, v1_version)
     tracker2 = home / ".config/opencode/plugins/assistant-resurrect"
     tracker2.parent.mkdir(parents=True)
     tracker2.symlink_to(REPO / "hooks/opencode2")
