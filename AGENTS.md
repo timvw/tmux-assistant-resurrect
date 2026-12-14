@@ -513,11 +513,9 @@ cat ~/.local/share/tmux/resurrect/assistant-restore.log
 
 `get_agy_session()` uses `scripts/py/agy_session.py` to read only log files
 opened by the candidate PID. `Streaming conversation`, stream-start and redraw
-events identify the selected UUID; empty redraws clear a prior selection. agy
-also logs a stream start for every subagent it spawns, so once a `Streaming
-conversation` line was seen, a stream start for any other UUID is ignored, and
-the resolved UUID is walked up `parent_conversation_id` in agy's
-`conversation_summaries.db` to the conversation the user started. This
+events identify the selected UUID; empty redraws clear a prior selection. Subagent
+conversations are never the selection; see
+[docs/assistants.md](docs/assistants.md#antigravity-cli-agy). This
 is an observed logging contract. Do not replace it with newest-by-cwd lookup:
 several agy instances can share the same workspace. `--conversation` in argv
 is the fallback, except when the log explicitly cleared the selection. Initial

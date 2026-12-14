@@ -10,14 +10,11 @@ import re
 import sqlite3
 import subprocess
 import sys
-import urllib.parse
 from pathlib import Path
 
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 STREAMED = re.compile(r"Streaming conversation (" + UUID + r")\b")
-STREAM_START = re.compile(
-    r"Starting conversation update stream for (" + UUID + r")\b"
-)
+STREAM_START = re.compile(r"Starting conversation update stream for (" + UUID + r")\b")
 REDRAW = re.compile(
     r"Full redraw completed \([^\n]*\) for conversation (" + UUID + r")?\s*\(epoch"
 )
@@ -252,11 +249,14 @@ def log_paths(pid, args, cwd=""):
 
 def summary_dbs(paths):
     """agy's conversation index lives beside the log directory it writes to."""
-    marker = "/antigravity-cli/log/"
-    homes = {p[: p.index(marker)] + "/antigravity-cli" for p in paths if marker in p}
+    homes = {
+        log.parent.parent
+        for log in map(Path, paths)
+        if log.parent.name == "log" and log.parent.parent.name == "antigravity-cli"
+    }
     if not homes:
-        homes = {str(Path.home() / ".gemini" / "antigravity-cli")}
-    return [home + "/conversation_summaries.db" for home in sorted(homes)]
+        homes = {Path.home() / ".gemini" / "antigravity-cli"}
+    return sorted(home / "conversation_summaries.db" for home in homes)
 
 
 def root_conversation(session, dbs):
@@ -268,11 +268,11 @@ def root_conversation(session, dbs):
     if not session:
         return session
     for path in dbs:
-        if not Path(path).is_file():
+        if not path.is_file():
             continue
         try:
             db = sqlite3.connect(
-                "file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=1
+                path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1
             )
         except sqlite3.Error:
             continue
@@ -306,7 +306,7 @@ def resolve(pid, args, cwd=""):
     if prompt and prompt.group(1) in {"--print", "--prompt", "-p"}:
         return ""
     paths = log_paths(pid, args, cwd)
-    dbs = summary_dbs([str(path) for path in paths])
+    dbs = summary_dbs(paths)
     selections = [selected_session(path) for path in paths]
     active = {root_conversation(session, dbs) for seen, session in selections if seen}
     # A new/cleared conversation must not fall back to stale launch argv.
