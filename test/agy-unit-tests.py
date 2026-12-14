@@ -4,6 +4,7 @@
 import importlib.util
 import os
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,7 @@ agy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agy)
 A = "819ede29-d40e-41d8-8e91-e7cd0f8f7ea8"
 B = "e8d5d5bb-d278-44cc-9ba3-79b6896dce97"
+C = "5cf2de7b-2ab1-4d73-b50b-6881eae9c8ed"
 
 
 class Sessions(unittest.TestCase):
@@ -40,11 +42,62 @@ class Sessions(unittest.TestCase):
     def test_switch_overrides_launch_id(self):
         self.assertEqual(
             self.resolve(
-                f"Streaming conversation {A}\nStarting conversation update stream for {B}\n",
+                f"Streaming conversation {A}\nStarting conversation update stream for {A}\n"
+                f"Streaming conversation {B}\nStarting conversation update stream for {B}\n",
                 f"agy --conversation {A}",
             ),
             B,
         )
+
+    def test_subagent_stream_does_not_replace_top_level(self):
+        self.assertEqual(
+            self.resolve(
+                f"Streaming conversation {A}\nStarting conversation update stream for {A}\n"
+                f"Starting conversation update stream for {B}\n"
+                f"Starting conversation update stream for {C}\n"
+            ),
+            A,
+        )
+
+    def test_stream_start_alone_still_selects(self):
+        self.assertEqual(
+            self.resolve(f"Starting conversation update stream for {A}\n"), A
+        )
+
+    def summaries(self, rows):
+        home = Path(self.temp.name) / "antigravity-cli"
+        (home / "log").mkdir(parents=True)
+        self.path = home / "log" / "cli-test.log"
+        db = sqlite3.connect(home / "conversation_summaries.db")
+        db.execute(
+            "create table conversation_summaries"
+            " (conversation_id text primary key, parent_conversation_id text)"
+        )
+        db.executemany("insert into conversation_summaries values (?, ?)", rows)
+        db.commit()
+        db.close()
+
+    def test_viewed_subagent_resolves_to_parent(self):
+        self.summaries([(A, ""), (B, A)])
+        self.assertEqual(
+            self.resolve(
+                f"Streaming conversation {A}\n"
+                f"Full redraw completed (RerenderAll) for conversation {B} (epoch 1, items 2)\n"
+            ),
+            A,
+        )
+
+    def test_nested_subagent_argv_resolves_to_root(self):
+        self.summaries([(A, ""), (B, A), (C, B)])
+        self.assertEqual(self.resolve("", f"agy --conversation {C}"), A)
+
+    def test_parent_cycle_keeps_selection(self):
+        self.summaries([(B, C), (C, B)])
+        self.assertEqual(self.resolve(f"Streaming conversation {B}\n"), B)
+
+    def test_unknown_conversation_keeps_selection(self):
+        self.summaries([(A, "")])
+        self.assertEqual(self.resolve(f"Streaming conversation {B}\n"), B)
 
     def test_picker_preview_does_not_switch(self):
         self.assertEqual(
