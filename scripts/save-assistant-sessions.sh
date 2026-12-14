@@ -2602,7 +2602,7 @@ SESSION_FLAG_PATTERN_pi='^--(session|resume|continue|fork)$'
 # --resume/--restore. (The --from-* imports are booleans and are stripped as
 # such in extract_cli_args -- see SESSION_BOOL_FLAGS_omp.)
 SESSION_FLAG_PATTERN_omp='^--(session|resume|restore|continue|fork|goal)$'
-SESSION_FLAG_PATTERN_agy='^--(conversation|continue|new-project)$'
+SESSION_FLAG_PATTERN_agy='^--(conversation|resume|continue|new-project)$'
 SESSION_FLAG_PATTERN_grok='^--(resume|continue|session-id|fork-session)$'
 SESSION_FLAG_PATTERN_cursor='^--(resume|continue|new-session-id)$'
 # vibe: --resume [<id>] is the session selector (optional value, so the generic
@@ -2654,6 +2654,7 @@ SESSION_BOOL_FLAGS_omp="--from-claude --from-codex"
 # it must be stripped as a boolean, never as a value-taking option.
 SESSION_BOOL_FLAGS_vibe='-c --continue'
 SESSION_FLAGS_FALLBACK_agy="--conversation
+--resume -r
 --continue -c
 --new-project"
 SESSION_FLAGS_FALLBACK_grok="--continue -c

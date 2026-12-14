@@ -7,16 +7,14 @@ The log format is an observed CLI contract, not a documented public API.
 
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-SELECTED = re.compile(
-    r"(?:Streaming conversation |Starting conversation update stream for )("
-    + UUID
-    + r")\b"
-)
+STREAMED = re.compile(r"Streaming conversation (" + UUID + r")\b")
+STREAM_START = re.compile(r"Starting conversation update stream for (" + UUID + r")\b")
 REDRAW = re.compile(
     r"Full redraw completed \([^\n]*\) for conversation (" + UUID + r")?\s*\(epoch"
 )
@@ -88,7 +86,7 @@ def replay_args(pid, args, value_flags):
                 while i < len(words) and not words[i].startswith("-"):
                     value += " " + words[i]
                     i += 1
-            if flag in {"--conversation", "--log-file"}:
+            if flag in {"--conversation", "--resume", "-r", "--log-file"}:
                 continue
             # The sidecar cannot represent a whitespace-containing value.
             # Omit the whole option, never a partial path or fabricated flag.
@@ -101,12 +99,24 @@ def replay_args(pid, args, value_flags):
 
 
 def selected_session(path):
-    """Return (saw selection event, id); an empty redraw clears an older id."""
-    seen, session = False, ""
+    """Return (saw selection event, id); an empty redraw clears an older id.
+
+    agy logs a stream start for every subagent it spawns, but only the
+    conversation shown in the TUI gets a "Streaming conversation" line. Once
+    one was seen, a stream start for any other id is a subagent, not a switch.
+    """
+    seen, session, streamed = False, "", ""
     try:
         with Path(path).open(errors="replace") as log:
             for line in log:
-                match = SELECTED.search(line) or REDRAW.search(line)
+                match = STREAMED.search(line)
+                if match:
+                    streamed = match.group(1)
+                else:
+                    match = STREAM_START.search(line)
+                    if match and streamed and match.group(1) != streamed:
+                        continue
+                    match = match or REDRAW.search(line)
                 if match:
                     seen, session = True, match.group(1) or ""
     except OSError:
@@ -122,8 +132,26 @@ def option(args, name):
     return match.group(1) if match else ""
 
 
+def _proc_fd_is_readonly(proc_pid, fd_name):
+    """Return True when /proc/<pid>/fdinfo/<fd> marks the descriptor O_RDONLY."""
+    try:
+        for line in (proc_pid / "fdinfo" / fd_name).read_text().splitlines():
+            if line.startswith("flags:"):
+                flags = int(line.split(":", 1)[1].strip(), 8)
+                # POSIX O_ACCMODE == 3; O_RDONLY == 0.
+                return (flags & 3) == 0
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def log_paths(pid, args, cwd=""):
-    """Read only logs actually open in this process, including --log-file."""
+    """Read only logs actually open for writing in this process, including --log-file.
+
+    agy watches ~/.gemini/antigravity-cli/log/ and opens sibling agy processes'
+    cli-*.log files read-only. Skip read-only descriptors so a process's own
+    writable log is not polluted by watched logs from other agy instances.
+    """
     if not str(pid).isdigit() or int(pid) <= 1:
         return []
     paths = set()
@@ -134,6 +162,8 @@ def log_paths(pid, args, cwd=""):
         except OSError:
             pass
         for fd in proc.iterdir():
+            if _proc_fd_is_readonly(proc.parent, fd.name):
+                continue
             try:
                 paths.add(os.readlink(fd))
             except OSError:
@@ -143,22 +173,28 @@ def log_paths(pid, args, cwd=""):
             # -n/-P: only file paths are needed. Without them lsof resolves
             # every socket's host and port name first, which can outlast the
             # timeout when reverse DNS is slow and lose a live session.
+            # -F0fan: include access mode ('a') so read-only watched logs ('r')
+            # from other agy processes are ignored.
             result = subprocess.run(
-                ["lsof", "-n", "-P", "-a", "-p", str(pid), "-F0fn"],
+                ["lsof", "-n", "-P", "-a", "-p", str(pid), "-F0fan"],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
             fd = ""
+            access = ""
             for field in result.stdout.split(b"\0"):
                 field = field.lstrip(b"\n")
                 if field.startswith(b"f"):
                     fd = os.fsdecode(field[1:])
+                    access = ""
+                elif field.startswith(b"a"):
+                    access = os.fsdecode(field[1:])
                 elif field.startswith(b"n/"):
                     path = os.fsdecode(field[1:])
                     if fd == "cwd":
                         cwd = path
-                    else:
+                    elif access != "r":
                         paths.add(path)
         except (OSError, subprocess.TimeoutExpired):
             return []
@@ -211,17 +247,76 @@ def log_paths(pid, args, cwd=""):
     return sorted(p for p in paths if is_log(p) and Path(p).is_file())
 
 
+def summary_dbs(paths):
+    """agy's conversation index lives beside the log directory it writes to."""
+    homes = {
+        log.parent.parent
+        for log in map(Path, paths)
+        if log.parent.name == "log" and log.parent.parent.name == "antigravity-cli"
+    }
+    if not homes:
+        homes = {Path.home() / ".gemini" / "antigravity-cli"}
+    return sorted(home / "conversation_summaries.db" for home in homes)
+
+
+def root_conversation(session, dbs):
+    """Follow parent_conversation_id up to the conversation the user started.
+
+    A subagent id reaches us when its view is open in the TUI, or from the
+    launch argv of a pane an older save restored into a subagent.
+    """
+    if not session:
+        return session
+    for path in dbs:
+        if not path.is_file():
+            continue
+        try:
+            db = sqlite3.connect(
+                path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1
+            )
+        except sqlite3.Error:
+            continue
+        try:
+            current, visited = session, {session}
+            while True:
+                row = db.execute(
+                    "select parent_conversation_id from conversation_summaries"
+                    " where conversation_id = ?",
+                    (current,),
+                ).fetchone()
+                parent = (row[0] or "") if row else ""
+                if not re.fullmatch(UUID, parent):
+                    break
+                if parent in visited:
+                    current = session
+                    break
+                visited.add(parent)
+                current = parent
+            if current != session:
+                return current
+        except sqlite3.Error:
+            pass
+        finally:
+            db.close()
+    return session
+
+
 def resolve(pid, args, cwd=""):
     prompt = PROMPT.search(args)
     if prompt and prompt.group(1) in {"--print", "--prompt", "-p"}:
         return ""
-    selections = [selected_session(path) for path in log_paths(pid, args, cwd)]
-    active = {session for seen, session in selections if seen}
+    paths = log_paths(pid, args, cwd)
+    dbs = summary_dbs(paths)
+    selections = [selected_session(path) for path in paths]
+    active = {root_conversation(session, dbs) for seen, session in selections if seen}
     # A new/cleared conversation must not fall back to stale launch argv.
     if active:
         return active.pop() if len(active) == 1 else ""
-    sid = option(args, "--conversation")
-    return sid if re.fullmatch(UUID, sid) else ""
+    for flag in ("--conversation", "--resume", "-r"):
+        sid = option(args, flag)
+        if re.fullmatch(UUID, sid):
+            return root_conversation(sid, dbs)
+    return ""
 
 
 if __name__ == "__main__":
