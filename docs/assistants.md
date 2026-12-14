@@ -43,6 +43,12 @@ new empty conversation clears the old selection. If no selection event exists,
 only an explicit UUID in launch arguments is used. There is no cwd/newest-session
 fallback, so unresolved or empty conversations are skipped.
 
+Subagents run in their own conversations and agy logs a stream start for each
+one. Those are not treated as a switch, and a subagent UUID that is selected
+anyway (its view is open, or an older save restored a pane into it) is mapped
+to its top-level parent through `parent_conversation_id` in agy's
+`conversation_summaries.db`, so a restore reopens the conversation you started.
+
 This depends on the observed CLI log messages (`Streaming conversation`,
 `Starting conversation update stream`, and full-redraw events), not a public
 hook API. Changes in agy's logging may require an update. Model, effort and
