@@ -491,6 +491,22 @@ else
 	fail "Kiro focused unit suite"
 fi
 
+# --- Focused yapl session tests ---
+
+suite "yapl_unit"
+echo ""
+echo "=== Focused yapl session tests ==="
+echo ""
+
+yapl_unit_output=""
+if yapl_unit_output=$("${TEST_BASH:-bash}" "$REPO_DIR/test/yapl-unit-tests.sh" 2>&1); then
+	echo "$yapl_unit_output"
+	pass "yapl focused unit suite"
+else
+	echo "$yapl_unit_output"
+	fail "yapl focused unit suite"
+fi
+
 # --- Focused Mistral Vibe CLI session tests ---
 
 suite "vibe_unit"

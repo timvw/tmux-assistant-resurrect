@@ -29,6 +29,9 @@
 # `vibe-rs` binary; both map to the canonical tool name `vibe`. The
 # `vibe-app-server` child is python and needs no separate pattern: the pane's
 # tree always contains the launcher.
+# Yapl is a single native binary named `yapl`; sessions are flat JSONL files
+# under `<workspace>/.yapl/sessions/` whose header carries the absolute
+# workspace path, so the pane cwd keys the lookup (see get_yapl_session).
 # Excludes: opencode run ... (LSP subprocesses), omp __omp_worker_* subprocesses
 detect_tool() {
 	local args="$1"
@@ -57,7 +60,7 @@ detect_tool() {
 	*/claude/versions/[0-9]*) first="claude" ;;
 	esac
 	case "$first" in
-	claude | copilot | opencode | codex | pi | omp | grok | agy)
+	claude | copilot | opencode | codex | pi | omp | grok | agy | yapl)
 		tool="$first"
 		shift
 		;;
@@ -88,7 +91,7 @@ detect_tool() {
 	node | nodejs | bun | deno | bash | sh | dash | ksh | zsh)
 		[ "$#" -gt 1 ] || return 0
 		case "${2##*/}" in
-		claude | copilot | opencode | codex | pi | omp | grok | agy) tool="${2##*/}" ;;
+		claude | copilot | opencode | codex | pi | omp | grok | agy | yapl) tool="${2##*/}" ;;
 		vibe | vibe-rs) tool="vibe" ;;
 		cursor-agent) tool="cursor" ;;
 		agent)

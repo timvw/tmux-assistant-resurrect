@@ -4,7 +4,7 @@
 
 tmux-assistant-resurrect persists AI coding assistant sessions (Claude Code,
 Cursor Agent CLI, GitHub Copilot CLI, OpenCode, Codex CLI, Pi, Oh My Pi, Grok, Antigravity CLI,
-Kiro CLI, Mistral Vibe CLI)
+Kiro CLI, Mistral Vibe CLI, and yapl)
 across tmux restarts. It hooks into tmux-resurrect to save session IDs and
 restore them automatically.
 
@@ -132,7 +132,7 @@ process args as a reliable fallback.
 - The `env` object in state files captures `TMUX_PANE` and `SHELL` by default,
   plus user-configured vars via `@assistant-resurrect-capture-env` tmux option
   (space-separated list, set in tmux.conf)
-- For assistants **without** a hook/plugin (Copilot, Codex, Pi, Oh My Pi, Grok) there is
+- For assistants **without** a hook/plugin (Copilot, Codex, Pi, Oh My Pi, Grok, yapl) there is
   no state file to read `env` from, so `save-assistant-sessions.sh` captures the
   configured vars directly from the live process: `read_process_env()` reads
   `/proc/<pid>/environ` (Linux/WSL only; returns `null` where `/proc` is absent,
@@ -317,7 +317,8 @@ process args as a reliable fallback.
   args: Claude `--resume[= ]<id>`, Copilot session selectors (including
   `--name`, which Copilot refuses to combine with `--resume`) and initial-prompt
   `--prompt`/`--interactive` plus trailing argv, OpenCode `--session[= ]<id>` and `-s <id>`,
-  Codex `resume <id>`, Pi `--session[= ]<id>`, Grok `--resume`/`-r`/`--session-id`/
+  Codex `resume <id>`, Pi `--session[= ]<id>`, yapl `--resume[= ]<id>` (plus the
+  one-shot `-p`/`--prompt`), Grok `--resume`/`-r`/`--session-id`/
   `--continue`. Returns normalized whitespace-trimmed string. (Grok's restore
   ignores the result — see `restore-assistant-sessions.sh` — but the field is
   still populated for the sidecar JSON.)
@@ -356,6 +357,7 @@ changes after an upgrade, check the relevant source to confirm.
 | **OpenCode SQLite DB** at `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`; resolved by `opencode_db_file()`, process value first) | Fallback session ID extraction when plugin state file and args are unavailable; matches by cwd + most recent `time_updated` | Check DB schema: `sqlite3 ~/.local/share/opencode/opencode.db ".schema session"` |
 | **Codex writes `$CODEX_HOME/session-tags.jsonl`** (default `~/.codex`; resolved by `codex_home()`, process value first) | Primary session ID source for Codex (PID → session mapping) | Run Codex and check `cat ~/.codex/session-tags.jsonl` |
 | **Pi session files live in `~/.pi/agent/sessions/--<cwd>--/*.jsonl`** | Primary session ID source for Pi when `--session` is absent in args; save script reads header `type=id/cwd/timestamp` and scores candidates by process lifetime + mtime | Run Pi and inspect `~/.pi/agent/sessions`, verify first JSONL line has `{"type":"session","id":"..."}` |
+| **yapl session files live in `<workspace>/.yapl/sessions/*.jsonl`** (or `$YAPL_SESSION_DIR`, resolved from the process first) | Primary session ID source for yapl when `--resume` is absent in args; the header line carries `type="header"` with the absolute `workspace` and `created` (epoch ms), and the session id is the FILE STEM (what `yapl --resume` accepts); `scripts/py/yapl_session.py` scores candidates like Pi's selector | Run `yapl` in a workspace, then `head -1 <workspace>/.yapl/sessions/*.jsonl` and verify `"type":"header"` and the `workspace` path |
 | **grok writes `~/.grok/active_sessions.json`** | Primary session ID source for Grok: an array of `{session_id, pid, cwd, opened_at}` for every live session, updated on open/close. `get_grok_session()` looks up by PID (works even for a bare `grok` with no args); `-r`/`--resume <uuid>` in process args is the fallback. `GROK_HOME` overrides the `~/.grok` base. | Run `grok`, then `cat ~/.grok/active_sessions.json`; confirm each running `grok` PID appears with its `session_id` |
 | **kiro-cli writes a per-session lock `{"pid":N,"started_at":"<RFC3339>"}`** under `$KIRO_HOME/sessions/` (default `~/.kiro`; resolved by `kiro_home()`, process value first): `cli/<uuid>.lock` + `cli/<uuid>.json` (default TUI, v2 engine; held by the `kiro-cli-chat acp` descendant) or `<workspace-hash>/sess_<uuid>/.lock` + `session.json` (`--v3`; held by the `bun` TUI descendant) | Primary session ID source for Kiro. `get_kiro_session_from_lock()` matches the lock `pid` against the pane's process tree, requires the metadata file, and ignores locks that predate the process. `kiro-cli chat --resume-id sess_<uuid>` selects the v3 engine on its own, so restore uses one command for both layouts. The classic UI (`--classic`/`--legacy-ui`) writes no lock and is unsupported. Undocumented upstream; verified with kiro-cli 2.22.0 | Run `kiro-cli` and `kiro-cli --v3`, then `ps -eo pid,ppid,args` and `cat ~/.kiro/sessions/cli/*.lock ~/.kiro/sessions/*/sess_*/.lock` |
 | **Vibe writes a per-session active lease `$VIBE_HOME/logs/session/active/<uuid>.lock.json`** (`{"process_id":N,"session_id":"<uuid>",...}`, default `~/.vibe`; resolved by `vibe_home()` / `vibe_session_dir()`, process value first; `VIBE_SESSION_LOGGING_SAVE_DIR` relocates the whole session dir; the config.toml `session_logging.save_dir` equivalent is not read) | Primary session ID source for Vibe: `process_id` is the `vibe-app-server` child of the pane's `vibe`/`vibe-rs`, so `get_vibe_session_from_lock()` matches it against the pane's process tree and ignores leases that predate the process. `--resume <id>` accepts the full UUID or its 8-hex prefix. Undocumented upstream; verified with vibe 3.2.1 | Run `vibe` (bare, `--continue`, `--resume <id>`), then `ps -eo pid,ppid,args` and `cat "$VIBE_HOME"/logs/session/active/*.lock.json` || **tmux-resurrect pane content archive** layout: `./pane_contents/pane-{session}:{window}.{pane}` inside `pane_contents.tar.gz` | `strip_assistant_pane_contents()` removes assistant pane files from this archive to prevent stale TUI flash on restore. The filename shape is dictated by upstream, so `.sessions[].pane` has to keep the joined `session:window.pane` form to match it — this is the one place that string is correct to use, and it is a filename, never a tmux target | tmux-resurrect source: `scripts/helpers.sh:pane_contents_file()` |

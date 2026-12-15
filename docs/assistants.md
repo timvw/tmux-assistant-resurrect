@@ -10,7 +10,7 @@ Detection is done via direct process inspection: the save script takes a
 single `ps` snapshot of all processes, finds children of each tmux pane shell,
 and matches known assistant binary names (`claude`, `agent`/`cursor-agent`,
 `copilot`, `opencode`, `codex`, `pi`, `omp`, `grok`, `agy`, `kiro-cli`,
-`vibe`/`vibe-rs`).
+`vibe`/`vibe-rs`, `yapl`).
 
 Session ID extraction uses tool-native mechanisms (infrastructure plumbing):
 
@@ -22,6 +22,7 @@ Session ID extraction uses tool-native mechanisms (infrastructure plumbing):
 | **OpenCode** | Plugin state file (keyed by OpenCode PID; names the session in view) | `-s` / `--session` in process args | SQLite DB query (`$XDG_DATA_HOME/opencode/opencode.db`, default `~/.local/share`) | The state file wins over argv because a restored pane keeps its launch-time `-s <id>` after an in-TUI session switch. Go binary overwrites process title; DB fallback matches most recent session by cwd |
 | **Codex CLI** | PID lookup in `~/.codex/session-tags.jsonl` | `resume` in process args | SQLite `~/.codex/state_*.sqlite` `threads` table (Codex >= 0.118); rollout JSONL `~/.codex/sessions/` (Codex ~0.100-0.117) | Codex runs via Node.js, so args are always visible in `ps` |
 | **Pi** | Session header lookup in `~/.pi/agent/sessions/--<cwd>--/*.jsonl` | `--session` in process args | - | Session-file lookup is cwd-scoped and uses process-time scoring + dedup |
+| **yapl** | Session header lookup in `<workspace>/.yapl/sessions/*.jsonl` (header `workspace` must equal the pane cwd; id = file stem) | `--resume <id>` in process args | - | `YAPL_SESSION_DIR` relocates the store (read from the yapl process first, like `GROK_HOME`). Process-time scoring + dedup, same as Pi. Restore runs `yapl --resume <id>` and strips the one-shot `-p`/`--prompt` so a resumed turn is not re-fired |
 | **Oh My Pi** | Terminal breadcrumb + session JSONL lookup (`$XDG_STATE_HOME/omp`, `$XDG_DATA_HOME/omp`) | `--resume` / `-r` / `--restore` in process args | `--session-dir` / `--profile` scoped lookup | Distinct `omp` tool; no hook/plugin required. Restored with `--restore` when the installed omp lists it (18.10.x and later), otherwise `--resume` |
 | **Antigravity CLI (`agy`)** | PID-owned CLI log | `--conversation <UUID>` in process args | - | No cwd/newest-session guessing; log format is an observed contract |
 | **Grok** | PID lookup in `~/.grok/active_sessions.json` | `-r` / `--resume <uuid>` in process args | - | Registry records every live session (including a bare `grok` with no args) keyed by PID, so sessions sharing a cwd never collide; no hook/plugin required |
@@ -200,6 +201,19 @@ The save hook reads session headers (`type: "session"`, `id`, `cwd`,
 `timestamp`) and scores candidates by process lifetime + file mtime, with
 dedup across panes. If a pane was launched via restore, `--session <id>` in
 process args is used as a direct fallback.
+
+## yapl
+
+yapl stores one JSONL file per session under `<workspace>/.yapl/sessions/`
+(or `$YAPL_SESSION_DIR` when relocated). The header line
+(`type: "header"`, `workspace`, `created` in epoch ms) carries the absolute
+workspace path, so the save hook keys the lookup on the pane cwd and scores
+candidates by process lifetime + file mtime, with dedup across panes. The
+session id is the FILE STEM — exactly what `yapl --resume <id>` accepts. If a
+pane was launched via restore, `--resume <id>` in process args is used as a
+direct fallback. Restore replays the saved flags (e.g. `--model`) but strips
+`--resume` and the one-shot `-p`/`--prompt`, so a resumed conversation never
+re-fires the original prompt.
 
 ## Adding support for a new assistant
 

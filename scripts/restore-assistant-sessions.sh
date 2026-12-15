@@ -293,7 +293,7 @@ while read -r entry; do
 	pane=$(printf '%s\n' "$entry" | jq -r '.pane')
 	tool=$(printf '%s\n' "$entry" | jq -r '.tool')
 	case "$tool" in
-	claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro | vibe) ;;
+	claude | cursor | copilot | opencode | codex | pi | yapl | omp | grok | agy | kiro | vibe) ;;
 	*) log "unknown tool $tool in $pane, skipping"; continue ;;
 	esac
 	replay_load_tool_policy "$tool"
@@ -585,6 +585,13 @@ while read -r entry; do
 			resume_cmd="command pi${safe_cli_args} --session ${safe_sid}"
 		else
 			resume_cmd="command pi --session ${safe_sid}"
+		fi
+		;;
+	yapl)
+		if [ -n "$safe_cli_args" ]; then
+			resume_cmd="command yapl${safe_cli_args} --resume ${safe_sid}"
+		else
+			resume_cmd="command yapl --resume ${safe_sid}"
 		fi
 		;;
 	omp)

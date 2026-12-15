@@ -1,6 +1,6 @@
 # tmux-assistant-resurrect — session persistence for AI coding assistants
 # Preserves Claude Code, GitHub Copilot CLI, OpenCode, Codex CLI, Pi, Oh My Pi,
-# Grok, and Kiro CLI sessions across tmux restarts.
+# Grok, Kiro CLI, and yapl sessions across tmux restarts.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -733,6 +733,10 @@ test-grok:
 # Run hermetic Kiro CLI unit tests (no Docker / no kiro-cli binary needed)
 test-kiro:
     @"${TEST_BASH:-bash}" "{{repo_dir}}/test/kiro-unit-tests.sh"
+
+# Run hermetic yapl unit tests (no Docker / no yapl binary needed)
+test-yapl:
+    @"${TEST_BASH:-bash}" "{{repo_dir}}/test/yapl-unit-tests.sh"
 
 # Run hermetic Mistral Vibe CLI unit tests (no Docker / no vibe binary needed)
 test-vibe:

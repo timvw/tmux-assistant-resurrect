@@ -130,7 +130,7 @@ to `assistant-sessions.json`. On restore, variables listed in
 VIRTUAL_ENV='/home/user/.venv' claude --resume <session-id>
 ```
 
-**Tools without a session hook** (Copilot, Codex, Pi, Oh My Pi, Grok, Antigravity CLI, Kiro CLI, Mistral Vibe) have no state file
+**Tools without a session hook** (Copilot, Codex, Pi, Oh My Pi, Grok, Antigravity CLI, Kiro CLI, Mistral Vibe, yapl) have no state file
 to capture from at launch. On **Linux and WSL**, the save hook instead reads the
 configured variables straight from each detected assistant's environment via
 `/proc/<pid>/environ`, so values like `CODEX_HOME` survive a restart. Only the
@@ -197,6 +197,11 @@ set -g @assistant-resurrect-codex-pin-state-root on
 
 Saves written before `state_root` existed restore as before: Copilot's older
 `copilot_home` field is still honored, and other assistants get no prefix.
+
+yapl keeps its sessions in the workspace itself (`<workspace>/.yapl/sessions`),
+so there is no HOME-style state root to pin. It can relocate just the session
+directory via `YAPL_SESSION_DIR`; the save hook reads that variable from the
+yapl process first (Linux/WSL), then from its own environment.
 
 Built-in variables (`TMUX_PANE`, `SHELL`) are **not** restored — `TMUX_PANE`
 would be stale after restore, and `SHELL` is already in the environment.

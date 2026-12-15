@@ -276,6 +276,7 @@ missing_session_hint() {
 USED_CODEX_SESSION_IDS=""
 USED_PI_SESSION_IDS=""
 USED_OMP_SESSION_IDS=""
+USED_YAPL_SESSION_IDS=""
 USED_CLAUDE_SESSION_IDS=""
 RESERVED_CLAUDE_SESSION_IDS=""
 
@@ -997,6 +998,71 @@ get_pi_session() {
 		safe_cwd=$(echo "$cwd" | sed -e 's#^[\\/]*##' -e 's#[/\\:]#-#g')
 		session_dir="${sessions_root}/--${safe_cwd}--"
 		sid=$(select_jsonl_session_id "$child_pid" "$cwd" "$USED_PI_SESSION_IDS" "$session_dir")
+		if [ -n "$sid" ]; then
+			echo "$sid"
+			return
+		fi
+	fi
+}
+
+# --- yapl ---
+# Sessions are flat JSONL files under <workspace>/.yapl/sessions/ (or
+# $YAPL_SESSION_DIR when the user relocated them). The header line carries the
+# absolute workspace path, so the pane cwd keys the lookup — the same shape
+# pi's Method 2 uses, minus the cwd-encoded directory name.
+yapl_session_root() {
+	local pid="${1:-}"
+	local cwd="${2:-}"
+	local dir=""
+	# The process environment wins over the save hook's own, the same way the
+	# GROK_HOME/VIBE_HOME resolvers do (Linux/WSL only; elsewhere empty).
+	if [ -n "$pid" ]; then
+		dir=$(_process_env_var "$pid" YAPL_SESSION_DIR)
+	fi
+	[ -n "$dir" ] || dir="${YAPL_SESSION_DIR:-}"
+	if [ -n "$dir" ]; then
+		printf '%s\n' "$dir"
+	elif [ -n "$cwd" ]; then
+		printf '%s\n' "${cwd}/.yapl/sessions"
+	fi
+}
+
+select_yapl_session_id() {
+	local child_pid="$1"
+	local cwd="$2"
+	local used_ids="$3"
+	shift 3
+	[ -n "$cwd" ] || return 0
+	[ "$#" -gt 0 ] || return 0
+	command -v python3 >/dev/null 2>&1 || return 0
+
+	local process_start
+	process_start=$(get_process_start_epoch "$child_pid")
+	python3 "$PY_DIR/yapl_session.py" "$cwd" "$process_start" "$used_ids" "$@"
+}
+
+get_yapl_session() {
+	local child_pid="$1"
+	local args="$2"
+	local cwd="${3:-}"
+
+	# Method 1: --resume flag in process args (chicken-and-egg fallback).
+	# After restore, yapl is launched as `yapl --resume <session_id>`. A bare
+	# `--resume` (most recent session) carries no value and falls through.
+	local sid
+	sid=$(_arg_value "$args" --resume)
+	if [ -n "$sid" ]; then
+		echo "$sid"
+		return
+	fi
+
+	# Method 2: session JSONL under the workspace session dir. The python
+	# selector scores by process time + mtime and dedups by id (= file stem,
+	# what `yapl --resume` accepts).
+	local sessions_root
+	sessions_root=$(yapl_session_root "$child_pid" "$cwd")
+	if [ -n "$sessions_root" ] && [ -d "$sessions_root" ]; then
+		sid=$(select_yapl_session_id "$child_pid" "$cwd" "$USED_YAPL_SESSION_IDS" "$sessions_root")
 		if [ -n "$sid" ]; then
 			echo "$sid"
 			return
@@ -1738,6 +1804,17 @@ register_pi_session_id() {
 	*$'\t'"$sid"$'\t'*) ;;
 	*)
 		USED_PI_SESSION_IDS="${USED_PI_SESSION_IDS}"$'\t'"$sid"
+		;;
+	esac
+}
+
+register_yapl_session_id() {
+	local sid="$1"
+	[ -z "$sid" ] && return
+	case "$USED_YAPL_SESSION_IDS"$'\t' in
+	*$'\t'"$sid"$'\t'*) ;;
+	*)
+		USED_YAPL_SESSION_IDS="${USED_YAPL_SESSION_IDS}"$'\t'"$sid"
 		;;
 	esac
 }
@@ -2609,6 +2686,10 @@ SESSION_FLAG_PATTERN_cursor='^--(resume|continue|new-session-id)$'
 # pass strips flag + one following token, matching clap's own reading);
 # --continue/-c is boolean and lives in SESSION_BOOL_FLAGS_vibe instead.
 SESSION_FLAG_PATTERN_vibe='^--resume$'
+# yapl: --resume [<id>] is the session selector; --prompt/-p runs a one-shot
+# prompt and exits — replaying it after restore would re-fire the prompt, so
+# it is stripped alongside the session flag.
+SESSION_FLAG_PATTERN_yapl='^--(resume|prompt)$'
 # codex uses subcommands (resume, fork), not --flags — handled separately.
 SESSION_SUBCMD_PATTERN_codex='resume|fork'
 # Codex resume/fork have subcommand-specific picker flags that must also
@@ -2664,6 +2745,8 @@ SESSION_FLAGS_FALLBACK_cursor="--continue
 --new-session-id
 --resume"
 SESSION_FLAGS_FALLBACK_vibe="--resume"
+SESSION_FLAGS_FALLBACK_yapl="--resume
+--prompt -p"
 
 # Every helper that parses --help must be warmed in main's shell so its cache
 # survives the per-pane extract_cli_args command substitutions. The Copilot
@@ -3022,6 +3105,7 @@ resolve_pane_candidates() {
 				;;
 			codex) session_id=$(get_codex_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			pi) session_id=$(get_pi_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
+			yapl) session_id=$(get_yapl_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			omp) session_id=$(get_omp_session "$cand_pid" "$cand_args" "$pane_cwd" "$pane_tty" || true) ;;
 			agy) session_id=$(get_agy_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			grok) session_id=$(get_grok_session "$cand_pid" "$cand_args" || true) ;;
@@ -3070,6 +3154,7 @@ resolve_pane_candidates() {
 				codex) register_codex_session_id "$session_id" ;;
 				pi) register_pi_session_id "$session_id" ;;
 				omp) register_omp_session_id "$session_id" ;;
+				yapl) register_yapl_session_id "$session_id" ;;
 				esac
 				resolved=1
 				break
@@ -3633,6 +3718,7 @@ emit_session() {
 	opencode) session_id=$(get_opencode_session "$cpid" "$cargs" "$cwd" "$allow_opencode_db" || true) ;;
 	codex) session_id=$(get_codex_session "$cpid" "$cargs" "$cwd" || true) ;;
 	pi) session_id=$(get_pi_session "$cpid" "$cargs" "$cwd" || true) ;;
+	yapl) session_id=$(get_yapl_session "$cpid" "$cargs" "$cwd" || true) ;;
 	omp) session_id=$(get_omp_session "$cpid" "$cargs" "$cwd" "" || true) ;;
 	agy) session_id=$(get_agy_session "$cpid" "$cargs" "$cwd" || true) ;;
 	grok) session_id=$(get_grok_session "$cpid" "$cargs" || true) ;;
@@ -3683,6 +3769,7 @@ emit_session() {
 		codex) register_codex_session_id "$session_id" ;;
 		pi) register_pi_session_id "$session_id" ;;
 		omp) register_omp_session_id "$session_id" ;;
+		yapl) register_yapl_session_id "$session_id" ;;
 		esac
 		return 0
 	else

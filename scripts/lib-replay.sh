@@ -6,7 +6,7 @@
 # tests and callers may deliberately change DROP_FLAGS/DROP_ENV between calls.
 replay_load_tool_policy() {
 	local tool="$1" loaded="_REPLAY_POLICY_LOADED_$1" flags env_names
-	case "$tool" in claude | cursor | copilot | opencode | codex | pi | omp | grok | agy | kiro | vibe) ;; *) return 0 ;; esac
+	case "$tool" in claude | cursor | copilot | opencode | codex | pi | yapl | omp | grok | agy | kiro | vibe) ;; *) return 0 ;; esac
 	[ -z "${!loaded:-}" ] || return 0
 	flags=$(tmux show-option -gqv "@assistant-resurrect-${tool}-drop-flags" 2>/dev/null || true)
 	env_names=$(tmux show-option -gqv "@assistant-resurrect-${tool}-drop-env" 2>/dev/null || true)
@@ -356,6 +356,10 @@ OPTION_VALUE_FLAGS_FALLBACK_agy="--add-dir --agent --conversation --effort --inp
 OPTION_VALUE_FLAGS_FALLBACK_grok="--model --effort --cwd"
 OPTION_VALUE_FLAGS_FALLBACK_cursor="--header -e --endpoint --output-format --mode --model --sandbox --workspace --add-dir --plugin-dir -w --worktree --worktree-base"
 OPTION_VALUE_FLAGS_FALLBACK_vibe="--workdir --resume --prompt -p --output --max-turns --max-price --max-tokens --time-limit --prompt-file --system-prompt-file --output-dir --agent --approval-policy --model --thinking --enabled-tools --disabled-tools --worktree --add-dir"
+# yapl's help lines are unindented, so the help parser sees nothing; pin the
+# value-taking flags. --no-aux/--no-recall/--no-review/--no-scheduler and
+# --version/--help are boolean and deliberately absent.
+OPTION_VALUE_FLAGS_FALLBACK_yapl="--prompt -p --model --provider --tools --mcp --write-deny --bash-deny --resume --profile --think"
 
 # Discover options that accept a separate value from the top-level --help.
 # Commander/clap-style help marks values as <...> or [...]; yargs-style help
