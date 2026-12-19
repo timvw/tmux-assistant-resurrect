@@ -147,6 +147,7 @@ jobs:
           bash test/cursor-unit-tests.sh
           bash test/grok-unit-tests.sh
           bash test/kiro-unit-tests.sh
+          bash test/rovo-unit-tests.sh
           bash test/vibe-unit-tests.sh
           bash test/relaunch-unit-tests.sh
           bash test/target-resolution-unit-tests.sh
@@ -217,6 +218,7 @@ jobs:
           bash test/cursor-unit-tests.sh
           bash test/grok-unit-tests.sh
           bash test/kiro-unit-tests.sh
+          bash test/rovo-unit-tests.sh
           bash test/vibe-unit-tests.sh
           bash test/relaunch-unit-tests.sh
           bash test/target-resolution-unit-tests.sh

@@ -491,6 +491,15 @@ else
 	fail "Kiro focused unit suite"
 fi
 
+# --- Focused Rovo CLI session tests ---
+
+suite "rovo_unit"
+if "${TEST_BASH:-bash}" "$REPO_DIR/test/rovo-unit-tests.sh"; then
+	pass "Rovo focused unit suite"
+else
+	fail "Rovo focused unit suite"
+fi
+
 # --- Focused Mistral Vibe CLI session tests ---
 
 suite "vibe_unit"
