@@ -2602,7 +2602,7 @@ SESSION_FLAG_PATTERN_pi='^--(session|resume|continue|fork)$'
 # --resume/--restore. (The --from-* imports are booleans and are stripped as
 # such in extract_cli_args -- see SESSION_BOOL_FLAGS_omp.)
 SESSION_FLAG_PATTERN_omp='^--(session|resume|restore|continue|fork|goal)$'
-SESSION_FLAG_PATTERN_agy='^--(conversation|resume|continue|new-project)$'
+SESSION_FLAG_PATTERN_agy='^--(conversation|continue|new-project)$'
 SESSION_FLAG_PATTERN_grok='^--(resume|continue|session-id|fork-session)$'
 SESSION_FLAG_PATTERN_cursor='^--(resume|continue|new-session-id)$'
 # vibe: --resume [<id>] is the session selector (optional value, so the generic
@@ -2653,8 +2653,10 @@ SESSION_BOOL_FLAGS_omp="--from-claude --from-codex"
 # vibe's -c/--continue picks this folder's last session; it takes no value, so
 # it must be stripped as a boolean, never as a value-taking option.
 SESSION_BOOL_FLAGS_vibe='-c --continue'
+# agy's -r/--resume are deliberately absent: whether -r takes an optional
+# value is unverified, and the stripper here would then consume the next word.
+# agy_session.py --replay removes them, taking only an adjacent UUID along.
 SESSION_FLAGS_FALLBACK_agy="--conversation
---resume -r
 --continue -c
 --new-project"
 SESSION_FLAGS_FALLBACK_grok="--continue -c

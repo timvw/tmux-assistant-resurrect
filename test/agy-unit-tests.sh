@@ -22,4 +22,6 @@ assert_eq 'do not replay initial prompt' '--model test' "$(extract_cli_args agy 
 assert_eq 'do not reuse process log' '--model test' "$(extract_cli_args agy 'agy --log-file=/tmp/old.log --model test')"
 assert_eq 'spaced log retains sandbox' '--dangerously-skip-permissions --sandbox --model test' "$(extract_cli_args agy 'agy --dangerously-skip-permissions --log-file=/tmp/My Project/old.log --sandbox --model test')"
 assert_eq 'ordinary value does not promote positional prompt' '--model test' "$(extract_cli_args agy 'agy --model test explain --dangerously-skip-permissions')"
+assert_eq 'resume alias never swallows a following flag' '--sandbox --model test' "$(extract_cli_args agy 'agy -r --sandbox --model test')"
+assert_eq 'resume alias drops only an adjacent uuid' '--sandbox' "$(extract_cli_args agy 'agy --resume 819ede29-d40e-41d8-8e91-e7cd0f8f7ea8 --sandbox')"
 python3 "$REPO_DIR/test/agy-unit-tests.py"
