@@ -429,6 +429,17 @@ assert_contains "cwd disappears: next pane still replays" "$(cat "$TMUX_LOG")" "
 assert_not_contains "cwd disappears: consumed wait is not retried for the next pane" "$(cat "$client_wait_log")" '%31'
 unset MOCK_REMOVE_CWD_ON_WAIT
 
+echo "== rovo resumes by UUID without replaying saved options or a prompt =="
+export MOCK_PANES='%30|0|0|budget-sess'
+jq -n '{sessions:[
+  {pane:"budget-sess:0.0",tool:"rovo",session_id:"2d295295-e869-4a96-a1a0-c67e0b3b4a07",cwd:"",cli_args:"--yolo stale-prompt"}
+]}' >"$RESURRECT_DIR/assistant-sessions.json"
+run_restore
+assert_eq "rovo: restore succeeds" "0" "$RESTORE_STATUS"
+assert_contains "rovo: resume command reaches the pane" "$(cat "$TMUX_LOG")" \
+	"send-keys|%30|command rovo run --restore '2d295295-e869-4a96-a1a0-c67e0b3b4a07'"
+assert_not_contains "rovo: saved cli_args are not replayed" "$(cat "$TMUX_LOG")" 'stale-prompt'
+
 echo "== kiro resumes with kiro-cli chat --resume-id and ignores saved cli_args =="
 export MOCK_PANES='%30|0|0|budget-sess'
 jq -n '{sessions:[

@@ -47,7 +47,7 @@ install-plugins:
 # Install assistant integrations (Claude/Cursor hooks + OpenCode plugin;
 # Pi/Oh My Pi need no hook)
 install-hooks: install-claude-hook install-cursor-hook install-opencode-plugin
-    @echo "All assistant hooks installed"
+    @echo "Automatic hooks installed. For Rovo, see docs/assistants.md for the opt-in event hook."
 
 # Install Claude Code hooks and OpenCode plugin via the TPM entry point.
 # Delegates to tmux-assistant-resurrect.tmux (single source of truth).
@@ -209,6 +209,7 @@ configure-tmux:
 # Remove all installed hooks and config
 uninstall: uninstall-claude-hook uninstall-cursor-hook uninstall-opencode-plugin unconfigure-tmux
     @echo ""
+    @echo "If you configured Rovo manually, remove the rovo-session-track.sh commands from ~/.rovo/config.yml."
     @echo "Uninstalled. You may also want to:"
     @echo "  - Remove TPM: rm -rf ~/.tmux/plugins/"
     @echo "  - Reload tmux: tmux source-file ~/.tmux.conf"
@@ -684,7 +685,7 @@ clean:
                 ;;
             # The Cursor hook keys its file by `pid` (see
             # hooks/cursor-session-track.sh), not `ppid` like Claude's.
-            cursor | opencode)
+            cursor | opencode | rovo)
                 pid=$(jq -r '.pid' "$f" 2>/dev/null || echo "")
                 ;;
             *)
@@ -733,6 +734,10 @@ test-grok:
 # Run hermetic Kiro CLI unit tests (no Docker / no kiro-cli binary needed)
 test-kiro:
     @"${TEST_BASH:-bash}" "{{repo_dir}}/test/kiro-unit-tests.sh"
+
+# Run hermetic Rovo CLI tests without a Rovo installation
+test-rovo:
+    @"${TEST_BASH:-bash}" "{{repo_dir}}/test/rovo-unit-tests.sh"
 
 # Run hermetic Mistral Vibe CLI unit tests (no Docker / no vibe binary needed)
 test-vibe:

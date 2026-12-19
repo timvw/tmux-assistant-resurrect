@@ -199,7 +199,7 @@ migrate_legacy_state_files() {
 # `kill -0 0` signals the caller's own process group and always succeeds.
 reap_stale_state_files() {
 	local reaped=0 f base pid stale
-	for f in "$STATE_DIR"/claude-*.json "$STATE_DIR"/cursor-*.json "$STATE_DIR"/opencode-*.json; do
+	for f in "$STATE_DIR"/claude-*.json "$STATE_DIR"/cursor-*.json "$STATE_DIR"/opencode-*.json "$STATE_DIR"/rovo-*.json; do
 		[ -f "$f" ] || continue
 		base=$(basename "$f")
 		pid="${base#*-}"
@@ -1228,6 +1228,30 @@ get_grok_session() {
 		echo "$sid"
 		return
 	fi
+}
+
+# --- Rovo CLI ---
+
+# The hook follows the native session ID as the user changes sessions. A
+# launch-time --restore or the newest session in this cwd can both be stale.
+get_rovo_session() {
+	local pid="$1" cwd="$2" file="$STATE_DIR/rovo-$1.json" sid dir
+	[ -f "$file" ] && [ ! -L "$file" ] || return 0
+	_file_predates_process "$file" "$pid" && return 0
+	sid=$(jq -ser --argjson pid "$pid" '
+		select(length == 1) | .[0]
+		| select(.tool == "rovo" and .pid == $pid)
+		| .session_id | strings
+		| select(length == 36 and test("^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$"))
+	' "$file" 2>/dev/null) || return 0
+	# A native Windows jq ends each line with CRLF.
+	sid="${sid%$'\r'}"
+	dir="$HOME/.rovo/sessions/$sid"
+	[ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+	[ -f "$dir/session_context.json" ] && [ ! -L "$dir/session_context.json" ] && [ -s "$dir/session_context.json" ] || return 0
+	[ -f "$dir/metadata.json" ] && [ ! -L "$dir/metadata.json" ] || return 0
+	jq -se --arg cwd "$cwd" 'length == 1 and .[0].workspace_path == $cwd' "$dir/metadata.json" >/dev/null 2>&1 || return 0
+	printf '%s\n' "$sid"
 }
 
 # --- Kiro CLI ---
@@ -2748,9 +2772,8 @@ extract_cli_args() {
 	local tool="$1" raw_args="$2" pid="${3:-}"
 	local _COPILOT_DROPPED_PERMISSION=0
 	replay_load_tool_policy "$tool"
-	# Kiro restores ignore saved flags (see restore-assistant-sessions.sh), so
-	# there is nothing to extract -- and no `kiro --help` to discover them from.
-	if [ "$tool" = "kiro" ]; then
+	# Kiro and Rovo restores ignore saved flags, so there is nothing to extract.
+	if [ "$tool" = "kiro" ] || [ "$tool" = rovo ]; then
 		echo ""
 		return
 	fi
@@ -3025,6 +3048,7 @@ resolve_pane_candidates() {
 			omp) session_id=$(get_omp_session "$cand_pid" "$cand_args" "$pane_cwd" "$pane_tty" || true) ;;
 			agy) session_id=$(get_agy_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			grok) session_id=$(get_grok_session "$cand_pid" "$cand_args" || true) ;;
+			rovo) session_id=$(get_rovo_session "$cand_pid" "$pane_cwd" || true) ;;
 			kiro) session_id=$(get_kiro_session "$cand_pid" "$cand_args" || true) ;;
 			vibe) session_id=$(get_vibe_session "$cand_pid" "$cand_args" "$pane_cwd" "$allow_deferred_fallback" || true) ;;
 			esac
@@ -3636,6 +3660,7 @@ emit_session() {
 	omp) session_id=$(get_omp_session "$cpid" "$cargs" "$cwd" "" || true) ;;
 	agy) session_id=$(get_agy_session "$cpid" "$cargs" "$cwd" || true) ;;
 	grok) session_id=$(get_grok_session "$cpid" "$cargs" || true) ;;
+	rovo) session_id=$(get_rovo_session "$cpid" "$cwd" || true) ;;
 	kiro) session_id=$(get_kiro_session "$cpid" "$cargs" || true) ;;
 	vibe) session_id=$(get_vibe_session "$cpid" "$cargs" "$cwd" || true) ;;
 	esac
