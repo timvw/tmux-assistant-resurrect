@@ -14,6 +14,7 @@
 # 9. Kiro CLI support via ~/.kiro/sessions/cli/<uuid>.lock files (no hook required)
 # 10. Mistral Vibe CLI support via $VIBE_HOME/logs/session/active/<uuid>.lock.json
 #     leases (no hook required)
+# 11. Rovo CLI support via a manually configured event hook (docs/assistants.md)
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

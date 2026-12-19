@@ -55,6 +55,9 @@ detect_tool() {
 	# no `claude` token at all, only the version number.
 	case "$1" in
 	*/claude/versions/[0-9]*) first="claude" ;;
+	# Standalone rovo execs a generation-specific binary. The basename
+	# alone is also used by the older ACLI extension.
+	*/rovo/generations/*/atlassian_cli_rovodev) first=rovo ;;
 	esac
 	case "$first" in
 	claude | copilot | opencode | codex | pi | omp | grok | agy)
@@ -64,6 +67,28 @@ detect_tool() {
 	cursor-agent)
 		tool="cursor"
 		shift
+		;;
+	rovo)
+		shift
+		if [ "${1:-}" = run ]; then shift; fi
+		# A positional prompt runs once and exits. ps flattens argv,
+		# so skip unknown forms and arguments containing spaces.
+		while [ "$#" -gt 0 ]; do
+			case "$1" in
+			--restore | --resume)
+				if [ "$#" -gt 1 ] && [[ "$2" != -* ]]; then shift; fi
+				;;
+			--model | --config-override)
+				[ "$#" -gt 1 ] || return 0
+				shift
+				;;
+			--restore=* | --resume=* | --model=* | --config-override=*) ;;
+			--verbose | --no-verbose | --interactive | -i | --yolo | --disable-permission-checks) ;;
+			*) return 0 ;;
+			esac
+			shift
+		done
+		tool=rovo
 		;;
 	kiro-cli)
 		case "${2:-}" in
