@@ -21,10 +21,20 @@ B = "e8d5d5bb-d278-44cc-9ba3-79b6896dce97"
 C = "5cf2de7b-2ab1-4d73-b50b-6881eae9c8ed"
 
 
+def isolate_home(case):
+    """Never fall back to the runner's real ~/.gemini summary db."""
+    home = tempfile.TemporaryDirectory()
+    case.addCleanup(home.cleanup)
+    patcher = patch.object(agy.Path, "home", return_value=Path(home.name))
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        isolate_home(self)
         self.path = Path(self.temp.name) / "cli-test.log"
 
     def write(self, text):
@@ -59,6 +69,21 @@ class Sessions(unittest.TestCase):
             A,
         )
 
+    def test_new_conversation_in_running_process_keeps_subagents_out(self):
+        # /new inside a running TUI: the old view is cleared, the new top-level
+        # conversation is streamed, then its subagents start their own streams.
+        self.assertEqual(
+            self.resolve(
+                f"Streaming conversation {A}\nStarting conversation update stream for {A}\n"
+                "Full redraw completed (RerenderAll) for conversation  (epoch 3, items 1)\n"
+                f"Streaming conversation {C}\nStarting conversation update stream for {C}\n"
+                f"Starting conversation update stream for {B}\n"
+                f"Starting conversation update stream for {A}\n",
+                f"agy --conversation {A}",
+            ),
+            C,
+        )
+
     def test_stream_start_alone_still_selects(self):
         self.assertEqual(
             self.resolve(f"Starting conversation update stream for {A}\n"), A
@@ -90,6 +115,22 @@ class Sessions(unittest.TestCase):
     def test_nested_subagent_argv_resolves_to_root(self):
         self.summaries([(A, ""), (B, A), (C, B)])
         self.assertEqual(self.resolve("", f"agy --conversation {C}"), A)
+
+    def test_deleted_parent_keeps_last_existing_id(self):
+        # B's parent A has no row of its own (deleted): `agy --conversation A`
+        # would fail on restore, so B, the last id that exists, is kept.
+        self.summaries([(B, A), (C, B)])
+        self.assertEqual(self.resolve(f"Streaming conversation {C}\n"), B)
+        self.assertEqual(self.resolve("", f"agy --conversation {B}"), B)
+
+    def test_unreadable_summary_db_is_reported(self):
+        home = Path(self.temp.name) / "antigravity-cli"
+        (home / "log").mkdir(parents=True)
+        self.path = home / "log" / "cli-test.log"
+        (home / "conversation_summaries.db").write_text("not a database")
+        with patch.object(agy.sys, "stderr", new_callable=__import__("io").StringIO) as err:
+            self.assertEqual(self.resolve(f"Streaming conversation {B}\n"), B)
+        self.assertIn("conversation_summaries.db", err.getvalue())
 
     def test_parent_cycle_keeps_selection(self):
         self.summaries([(B, C), (C, B)])
@@ -325,8 +366,6 @@ class Replay(unittest.TestCase):
     value_flags = {
         "--log-file",
         "--conversation",
-        "--resume",
-        "-r",
         "--model",
         "--effort",
         "--add-dir",
@@ -344,6 +383,29 @@ class Replay(unittest.TestCase):
                     agy.replay_args(123, args, self.value_flags),
                     "--dangerously-skip-permissions",
                 )
+
+    def test_resume_aliases_never_swallow_a_flag(self):
+        # Whether agy's -r takes an optional value is unverified, so the
+        # following flag must survive, both flattened and from exact argv.
+        for args in [
+            "agy -r --sandbox --model test",
+            "agy --resume --sandbox --model test",
+            f"agy -r {A} --sandbox --model test",
+        ]:
+            with patch.object(agy, "exact_argv", return_value=None):
+                self.assertEqual(
+                    agy.replay_args(123, args, self.value_flags),
+                    "--sandbox --model test",
+                )
+            with patch.object(agy, "exact_argv", return_value=args.split()[1:]):
+                self.assertEqual(
+                    agy.replay_args(123, "ignored", self.value_flags),
+                    "--sandbox --model test",
+                )
+
+    def test_resume_flag_without_uuid_is_not_a_selector(self):
+        with patch.object(agy, "log_paths", return_value=[]):
+            self.assertEqual(agy.resolve(123, "agy -r --sandbox"), "")
 
     def test_flattened_log_path_preserves_restrictions(self):
         for option in ["--log-file ", "--log-file="]:

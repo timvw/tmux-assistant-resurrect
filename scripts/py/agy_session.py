@@ -18,6 +18,13 @@ STREAM_START = re.compile(r"Starting conversation update stream for (" + UUID + 
 REDRAW = re.compile(
     r"Full redraw completed \([^\n]*\) for conversation (" + UUID + r")?\s*\(epoch"
 )
+# agy's docs show `agy -r <id>` beside `--conversation <id>` but not whether
+# the value is required; --resume is reported for 1.5.30 (PR #150) and is not
+# in the public flag reference; the pinned test binary (1.4.3) has neither.
+# Never treat them as value-taking: if the value is optional, "take the next
+# word" would swallow a following --sandbox on replay. Only an adjacent
+# conversation UUID is consumed with them; anything else is left in place.
+RESUME_FLAGS = {"-r", "--resume"}
 PROMPT = re.compile(r"(?:^|\s)(--prompt-interactive|--prompt|--print|-i|-p)(?:[=\s]|$)")
 
 
@@ -71,6 +78,10 @@ def replay_args(pid, args, value_flags):
         i += 1
         if flag in {"--continue", "-c", "--new-project"}:
             continue
+        if flag in RESUME_FLAGS:
+            if not equals and i < len(words) and re.fullmatch(UUID, words[i]):
+                i += 1
+            continue
         if flag in value_flags:
             if not equals:
                 if i == len(words):
@@ -86,7 +97,7 @@ def replay_args(pid, args, value_flags):
                 while i < len(words) and not words[i].startswith("-"):
                     value += " " + words[i]
                     i += 1
-            if flag in {"--conversation", "--resume", "-r", "--log-file"}:
+            if flag in {"--conversation", "--log-file"}:
                 continue
             # The sidecar cannot represent a whitespace-containing value.
             # Omit the whole option, never a partial path or fabricated flag.
@@ -274,31 +285,50 @@ def root_conversation(session, dbs):
             db = sqlite3.connect(
                 path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1
             )
-        except sqlite3.Error:
+        except sqlite3.Error as err:
+            print(f"agy_session: cannot open {path}: {err}", file=sys.stderr)
             continue
         try:
-            current, visited = session, {session}
-            while True:
-                row = db.execute(
-                    "select parent_conversation_id from conversation_summaries"
-                    " where conversation_id = ?",
-                    (current,),
-                ).fetchone()
-                parent = (row[0] or "") if row else ""
-                if not re.fullmatch(UUID, parent):
-                    break
-                if parent in visited:
-                    current = session
-                    break
-                visited.add(parent)
-                current = parent
+            current = root_in(db, session)
             if current != session:
                 return current
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as err:
+            # A schema change or a locked/corrupt index: keep the id as is,
+            # but say why so a restore into a subagent can be traced.
+            print(f"agy_session: cannot read {path}: {err}", file=sys.stderr)
         finally:
             db.close()
     return session
+
+
+def root_in(db, session):
+    """Walk parents in one summary db; stop at the last id that has a row.
+
+    A parent id whose own row is gone (the conversation was deleted) cannot
+    be resumed, so it is never returned. A cycle keeps the original id.
+    """
+
+    def row(conversation):
+        return db.execute(
+            "select parent_conversation_id from conversation_summaries"
+            " where conversation_id = ?",
+            (conversation,),
+        ).fetchone()
+
+    current, visited = session, {session}
+    found = row(current)
+    while found is not None:
+        parent = found[0] or ""
+        if not re.fullmatch(UUID, parent):
+            break
+        if parent in visited:
+            return session
+        found = row(parent)
+        if found is None:
+            break
+        visited.add(parent)
+        current = parent
+    return current
 
 
 def resolve(pid, args, cwd=""):
