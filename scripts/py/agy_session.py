@@ -279,13 +279,15 @@ def root_conversation(session, dbs):
     if not session:
         return session
     for path in dbs:
-        if not path.is_file():
-            continue
         try:
+            # is_file() and resolve() raise PermissionError for a directory
+            # that denies search access; keep the id rather than drop the pane.
+            if not path.is_file():
+                continue
             db = sqlite3.connect(
                 path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1
             )
-        except sqlite3.Error as err:
+        except (OSError, sqlite3.Error) as err:
             print(f"agy_session: cannot open {path}: {err}", file=sys.stderr)
             continue
         try:

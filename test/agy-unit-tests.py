@@ -132,6 +132,15 @@ class Sessions(unittest.TestCase):
             self.assertEqual(self.resolve(f"Streaming conversation {B}\n"), B)
         self.assertIn("conversation_summaries.db", err.getvalue())
 
+    def test_inaccessible_summary_db_keeps_selection(self):
+        self.summaries([(A, ""), (B, A)])
+        with (
+            patch.object(agy.Path, "is_file", side_effect=PermissionError("denied")),
+            patch.object(agy.sys, "stderr", new_callable=__import__("io").StringIO) as err,
+        ):
+            self.assertEqual(agy.root_conversation(B, agy.summary_dbs([self.path])), B)
+        self.assertIn("denied", err.getvalue())
+
     def test_parent_cycle_keeps_selection(self):
         self.summaries([(B, C), (C, B)])
         self.assertEqual(self.resolve(f"Streaming conversation {B}\n"), B)
