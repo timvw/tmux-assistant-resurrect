@@ -1270,6 +1270,8 @@ _rovo_session_from_hook() {
 # (latest session in cwd) yields nothing: no cwd guessing.
 _rovo_session_from_args() {
 	local prev="" word
+	# In a variable: upstream bash 3.2 cannot parse `(` in an inline =~ regex.
+	local uuid_re='^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'
 	set -f
 	# shellcheck disable=SC2086  # deliberate word split of flattened ps args
 	set -- $1
@@ -1286,7 +1288,7 @@ _rovo_session_from_args() {
 			;;
 		esac
 		prev="$word"
-		if [[ "$word" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+		if [[ "$word" =~ $uuid_re ]]; then
 			printf '%s\n' "$word"
 			return 0
 		fi
