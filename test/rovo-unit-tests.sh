@@ -88,6 +88,19 @@ printf "$record" "$SID_A" "$SID_B" >"$STATE_DIR/rovo-333.json"
 assert_eq "state rejects multiple records" "" "$(get_rovo_session 333 '/a b')"
 cp "$STATE_DIR/rovo-111.json" "$STATE_DIR/rovo-444.json"
 assert_eq "different owner" "" "$(get_rovo_session 444 '/a b')"
+assert_eq "skip when the process disappears" "" "$(
+	get_process_start_epoch() { :; }
+	get_rovo_session 111 '/a b'
+)"
+assert_eq "skip when the mapping timestamp is unavailable" "" "$(
+	_file_mtime_epoch() { return 1; }
+	get_rovo_session 111 '/a b'
+)"
+assert_eq "allow the existing five-second clock skew" "$SID_B" "$(
+	_file_mtime_epoch() { echo 100; }
+	get_process_start_epoch() { echo 105; }
+	get_rovo_session 111 '/a b'
+)"
 get_process_start_epoch() { echo 4102444800; }
 assert_eq "prior process with recycled PID" "" "$(get_rovo_session 111 '/a b')"
 get_process_start_epoch() { echo 1; }
