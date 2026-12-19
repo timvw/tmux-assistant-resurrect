@@ -4,14 +4,15 @@
 
 tmux-assistant-resurrect persists AI coding assistant sessions (Claude Code,
 Cursor Agent CLI, GitHub Copilot CLI, OpenCode, Codex CLI, Pi, Oh My Pi, Grok, Antigravity CLI,
-Kiro CLI, Mistral Vibe CLI)
+Kiro CLI, Rovo CLI, Mistral Vibe CLI)
 across tmux restarts. It hooks into tmux-resurrect to save session IDs and
 restore them automatically.
 
 ## Architecture
 
 - `tmux-assistant-resurrect.tmux` -- TPM plugin entry point (sets tmux options, installs hooks)
-- `hooks/` -- Native hooks/plugins for each assistant tool (write session IDs to state files)
+- `hooks/` -- Native hooks/plugins for each assistant tool (write session IDs to state files).
+  `hooks/rovo-session-track.sh` is the one hook users wire up by hand (in `~/.rovo/config.yml`)
 - `scripts/lib-detect.sh` -- Shared library: `detect_tool()`, `pane_has_assistant()`, `posix_quote()`
 - `scripts/lib-fs.sh` -- Shared library for updating a user-owned config file in place: `resolve_symlink_target()`, `file_mode_of()`
 - `scripts/lib-log.sh` -- Shared log handling: `open_assistant_log()` (rotation, owner-only, retained fd 9) and `log()`, used by both hooks
@@ -359,6 +360,14 @@ changes after an upgrade, check the relevant source to confirm.
 | **grok writes `~/.grok/active_sessions.json`** | Primary session ID source for Grok: an array of `{session_id, pid, cwd, opened_at}` for every live session, updated on open/close. `get_grok_session()` looks up by PID (works even for a bare `grok` with no args); `-r`/`--resume <uuid>` in process args is the fallback. `GROK_HOME` overrides the `~/.grok` base. | Run `grok`, then `cat ~/.grok/active_sessions.json`; confirm each running `grok` PID appears with its `session_id` |
 | **kiro-cli writes a per-session lock `{"pid":N,"started_at":"<RFC3339>"}`** under `$KIRO_HOME/sessions/` (default `~/.kiro`; resolved by `kiro_home()`, process value first): `cli/<uuid>.lock` + `cli/<uuid>.json` (default TUI, v2 engine; held by the `kiro-cli-chat acp` descendant) or `<workspace-hash>/sess_<uuid>/.lock` + `session.json` (`--v3`; held by the `bun` TUI descendant) | Primary session ID source for Kiro. `get_kiro_session_from_lock()` matches the lock `pid` against the pane's process tree, requires the metadata file, and ignores locks that predate the process. `kiro-cli chat --resume-id sess_<uuid>` selects the v3 engine on its own, so restore uses one command for both layouts. The classic UI (`--classic`/`--legacy-ui`) writes no lock and is unsupported. Undocumented upstream; verified with kiro-cli 2.22.0 | Run `kiro-cli` and `kiro-cli --v3`, then `ps -eo pid,ppid,args` and `find "${KIRO_HOME:-$HOME/.kiro}/sessions" \( -path '*/cli/*.lock' -o -path '*/sess_*/.lock' \) -exec grep -H . {} +` (not a bare `-name '*.lock'`: `--v3` also writes `<workspace-hash>/.index/.lock` with the same PID, which the save hook skips) |
 | **Vibe writes a per-session active lease `$VIBE_HOME/logs/session/active/<uuid>.lock.json`** (`{"process_id":N,"session_id":"<uuid>",...}`, default `~/.vibe`; resolved by `vibe_home()` / `vibe_session_dir()`, process value first; `VIBE_SESSION_LOGGING_SAVE_DIR` relocates the whole session dir; the config.toml `session_logging.save_dir` equivalent is not read) | Primary session ID source for Vibe: `process_id` is the `vibe-app-server` child of the pane's `vibe`/`vibe-rs`, so `get_vibe_session_from_lock()` matches it against the pane's process tree and ignores leases that predate the process. `--resume <id>` accepts the full UUID or its 8-hex prefix. Undocumented upstream; verified with vibe 3.2.1 | Run `vibe` (bare, `--continue`, `--resume <id>`), then `ps -eo pid,ppid,args` and `cat "$VIBE_HOME"/logs/session/active/*.lock.json` |
+| **Rovo hook stdin carries `session_id`** (a UUID) for `on_session_start`, `on_user_prompt` and `on_complete` | `hooks/rovo-session-track.sh` keys `rovo-<pid>.json` on the owning `rovo` PID and records only that UUID, never prompt text. Observed with Rovo 202612.18.1 by the #152 author; third-party integrations report the envelope as `{session_id, transcript_path, cwd, timestamp, hook_event_name, attributes}`. No official Atlassian reference exists for the standalone `rovo` hook payload | Add the hook, run `rovo`, finish a turn, then `cat "$TMUX_ASSISTANT_RESURRECT_DIR"/rovo-*.json` |
+| **Rovo may keep a hook's stdin open, and may disable a hook that exits non-zero** | Third-party reports, not confirmed upstream. The hook therefore never waits for EOF (`read -t` with a 2-second deadline, stopping at the first complete JSON document) and forces exit status 0 from an EXIT trap on every path, including a failed final `mv`. Do not reintroduce `jq -s` on raw stdin or a fatal command after the trap. On bash 3.2 an unterminated payload on a still-open stdin is dropped on timeout (fail closed) | Point an event at `sh -c 'cat >/tmp/p; echo done >>/tmp/p'` and see whether `done` appears; point one at `exit 1` and check `event_hooks.log` |
+| **Rovo runs only the first command of an event** | Third-party reports (agent-monitor, citing Atlassian Labs); not in official docs. `docs/assistants.md` therefore documents it as a limitation and recommends the hook be an event's only command, or be called from the user's own single wrapper command | Configure two commands for one event and check which appear in Rovo's `event_hooks.log` |
+| **Rovo persists sessions as `~/.rovo/sessions/<uuid>/` with a non-empty `session_context.json` and a `metadata.json` whose top-level `workspace_path` equals the pane cwd** | `get_rovo_session()` requires all three before saving a UUID, resolving the root only through `rovo_sessions_dir()`. Atlassian documents `~/.rovodev/sessions/` (`session_context.json`, `metadata.json` with "title, workspace, and fork information") for the ACLI extension, relocatable with `sessions.persistenceDir`; the standalone `~/.rovo` layout and the `workspace_path` key are observed. A relocated store (`persistenceDir`, `--config-file`) is not read: the pane is skipped (fail closed). Literal path comparison: a symlinked cwd spelled differently is skipped too | `jq . ~/.rovo/sessions/*/metadata.json` from a pane whose cwd you know |
+| **`rovo run --restore <uuid>` resumes a specific session** | The restore command. Officially documented for `acli rovodev run --restore [session ID]`; for the standalone CLI verified by the #152 author on 202612.18.1. A bare `--restore` restores the newest session in the cwd and is never used | `rovo run --restore <uuid>` in the session's workspace |
+| **Rovo's argv[0] is `rovo`, or the standalone launcher execs `.../rovo/generations/<version>/atlassian_cli_rovodev`** | `detect_tool()` (shell and AWK) matches both; the bare `atlassian_cli_rovodev` basename alone is not matched because the ACLI extension uses it too | `ps -eo pid,ppid,args` with `rovo` running |
+| **Rovo launch flags accepted by detection**: `--restore`/`--resume [<uuid>]`, `--model <m>`, `--config-override <json>`, `--verbose`/`--no-verbose`, `--interactive`/`-i`, `--yolo`, `--disable-permission-checks` | Anything else — a positional prompt, `--web`, `--worktree`, `--config-file`, subcommands such as `acp`/`serve`/`auth` — makes `detect_tool()` return nothing (fail closed). Official docs list `--worktree`, `--web`, `--restore`, `--yolo` and `--config-file` for `acli rovodev run`; the rest come from the #152 author's `rovo run --help` on 202612.18.1. `--worktree` stays rejected: the session's workspace is the worktree, not the pane cwd, and `--restore` in the pane cwd would not re-enter it. `--config-file` can relocate the session store. No flag is replayed on restore | `rovo run --help` |
+| **`on_session_start` may not fire for `rovo run --restore <uuid>`** | Unverified. To cover the window after a tmux restore before any hook has fired for the new PID, `get_rovo_session()` falls back to the UUID in the process's own `--restore <uuid>` argv. The hook state still wins once present, because an in-process session switch makes the launch argument stale | Restore a pane, then `ls "$TMUX_ASSISTANT_RESURRECT_DIR"/rovo-<newpid>.json` before typing anything |
 | **tmux-resurrect pane content archive** layout: `./pane_contents/pane-{session}:{window}.{pane}` inside `pane_contents.tar.gz` | `strip_assistant_pane_contents()` removes assistant pane files from this archive to prevent stale TUI flash on restore. The filename shape is dictated by upstream, so `.sessions[].pane` has to keep the joined `session:window.pane` form to match it — this is the one place that string is correct to use, and it is a filename, never a tmux target | tmux-resurrect source: `scripts/helpers.sh:pane_contents_file()` |
 | **tmux >= 3.7 permits `:`, `.` and `\|` in session names** | 3.4-3.6 silently rewrote `:` and `.` to `_`, so saved pane labels change shape across that boundary; only TAB and NEWLINE are rejected outright. This is why a saved label cannot be parsed or used as a target (issue #66) | `tmux new-session -d -s 'a:b.c\|d'; tmux list-sessions -F '#{session_name}'` |
 
@@ -552,6 +561,24 @@ its own tmux socket without sending a prompt. It requires a known existing
 history string and a logged redraw, not the production resolver's argv fallback.
 Do not call it authenticated coverage in CI: only a local run with an existing
 conversation establishes that.
+
+## Rovo CLI (`rovo`)
+
+Rovo is the only assistant whose hook the user wires up by hand: the plugin
+never edits `~/.rovo/config.yml` (see `docs/assistants.md#rovo-cli`). Save
+resolves a pane only through the PID-keyed `rovo-<pid>.json` written by
+`hooks/rovo-session-track.sh`, falling back to an explicit `--restore <uuid>`
+in that process's argv; it never picks the newest session in the cwd, because
+several Rovo processes can share a workspace. Every UUID, from either source,
+must name a persisted session under `rovo_sessions_dir()` whose
+`metadata.json` `workspace_path` equals the pane cwd. Restore types
+`rovo run --restore <uuid>` and never replays `cli_args`.
+
+The hook must never block and never exit non-zero (see the upstream table):
+keep the bounded stdin read and the status-0 EXIT trap.
+`test/rovo-unit-tests.sh` simulates an open stdin with a FIFO and a failing
+`mv` with a stub on `PATH`. There is no real-binary Rovo test: every Rovo
+row in the upstream table is an observation, not a contract test.
 
 ## Adding a new assistant
 

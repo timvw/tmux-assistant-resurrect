@@ -10,7 +10,7 @@ For the reasoning behind these choices, see [design principles](design-principle
 SAVE (every 5 min + manual prefix+Ctrl-s)
   tmux-resurrect saves pane layouts
     -> post-save hook inspects child processes of each pane
-    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli, vibe/vibe-rs)
+    -> detects assistants by binary name (claude, agent/cursor-agent, copilot, opencode, codex, pi, omp, grok, agy, kiro-cli, rovo, vibe/vibe-rs)
     -> extracts session IDs via native hooks/plugins/process args
     -> writes assistant-sessions.json in tmux-resurrect's save dir
 
@@ -29,6 +29,7 @@ RESTORE (on tmux start or manual prefix+Ctrl-r)
          grok --resume <session-id>
          kiro-cli chat --resume-id <session-id>
          agy --conversation <session-id>
+         rovo run --restore <session-id>
          vibe --resume <session-id>
 ```
 
@@ -65,7 +66,7 @@ second line of defense.
 
 Runs after each tmux-resurrect restore. Reads the sidecar JSON and reconstructs
 the full CLI invocation for each assistant: `<env_prefix> <binary> <cli_args>
-<resume_arg>`. Grok and Kiro CLI are the exception: they resume with a bare
+<resume_arg>`. Grok, Kiro CLI and Rovo CLI are the exception: they resume with a bare
 command and ignore `cli_args`, because the session file carries its own
 settings and replaying captured argv could resubmit a stale prompt (see
 [Supported assistants](assistants.md)). Sends the command to each pane via `tmux send-keys`. If enriched
@@ -94,6 +95,7 @@ hooks/
   cursor-session-cleanup.sh       # Cursor sessionEnd hook (removes state file)
   opencode-session-track.js       # OpenCode v1 plugin (tracks session ID + cleanup)
   opencode2/tui.js                # OpenCode v2 TUI plugin (tracks the session each TUI shows)
+  rovo-session-track.sh           # Rovo event hook (PID -> session UUID); configured by hand in ~/.rovo/config.yml
 scripts/
   lib-detect.sh                   # Shared library (detect_tool, pane_has_assistant, posix_quote)
   lib-detect.awk                  # AWK detect_tool() used by the save hook's process walk
