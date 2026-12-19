@@ -69,7 +69,7 @@ single command of your own; make sure that wrapper does not block waiting for
 stdin to close, since Rovo may keep it open.
 
 The hook is built not to disturb Rovo: it reads at most one JSON document
-from stdin and stops after two seconds even if Rovo keeps stdin open, and it
+from stdin and gives up within about three seconds if Rovo keeps stdin open, and it
 always exits with status 0, so Rovo has no reason to disable it.
 
 Restart Rovo in a tmux pane and complete a turn before saving. The hook records
