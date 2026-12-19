@@ -524,6 +524,24 @@ save hook's cwd. Replay strips whole log values before flattening exact Linux
 argv; the macOS fallback consumes the complete flattened value so its trailing
 words cannot truncate later permission flags.
 
+`-r` and `--resume` are never value-taking options. agy's public docs show
+`agy -r <id>` but not whether the value is required; `--resume` is not in the
+public flag reference, and the pinned test agy (1.4.3) has neither. If `-r`
+takes an optional value, the generic "next word is the value" rule would
+swallow a following `--sandbox` on replay. `agy_session.py --replay` therefore
+strips them itself and consumes only an adjacent UUID; they stay out of
+`OPTION_VALUE_FLAGS_FALLBACK_agy`, `SESSION_FLAG_PATTERN_agy` and
+`SESSION_FLAGS_FALLBACK_agy`. The argv fallback accepts them only with a UUID.
+Revisit this once a `--help` line from a version that has them is known.
+
+Three further behaviours, observed on agy 1.5.30 in PR #150 and documented nowhere:
+
+| Assumption | Why it matters | How to check |
+|-----------|---------------|--------------|
+| **One stream start per subagent, and only the viewed conversation gets `Streaming conversation`** | After a `Streaming conversation X` line, `selected_session()` ignores `Starting conversation update stream for Y` (Y != X). If agy stops logging `Streaming conversation` on a switch or `/new`, a switch is missed; if it starts logging it for subagents, a subagent is selected | Start a task that spawns subagents, then `grep -E 'Streaming conversation\|Starting conversation update stream' ~/.gemini/antigravity-cli/log/cli-*.log` |
+| **`conversation_summaries.db` has `conversation_summaries(conversation_id, parent_conversation_id)`** | `root_conversation()` walks a viewed or argv-supplied subagent up to its top-level parent. It stops at the last id that still has a row, so a deleted parent is never resumed. A missing db keeps the id silently; an unreadable one or a changed schema keeps it and logs `agy_session: cannot ...` to stderr | `sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db '.schema conversation_summaries'`, and `select conversation_id, parent_conversation_id from conversation_summaries where parent_conversation_id != ''` |
+| **agy holds other agy processes' `cli-*.log` files open read-only** | It watches its log directory. `log_paths()` skips read-only descriptors (`/proc/<pid>/fdinfo` flags, or the `lsof -F a` access field), otherwise sibling panes' selections conflict and the pane is dropped or takes another pane's id | With two agy panes running, `lsof -n -P -a -p <pid> -F0fan` shows the other pane's log with access `r` and the own log with `w`/`u` |
+
 `test/agy-unit-tests.sh` covers both shell/AWK detection and isolated log fixtures.
 `test/agy-e2e.py` runs real agy and tmux with a private home/socket in CI, pins
 actual log ownership, and verifies save/restart/restore routing. Selection

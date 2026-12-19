@@ -48,6 +48,12 @@ one. Those are not treated as a switch, and a subagent UUID that is selected
 anyway (its view is open, or an older save restored a pane into it) is mapped
 to its top-level parent through `parent_conversation_id` in agy's
 `conversation_summaries.db`, so a restore reopens the conversation you started.
+If the parent's own entry is gone, the last conversation that still exists is
+resumed instead.
+
+`-r <UUID>` (and `--resume <UUID>`) in the launch arguments are read like
+`--conversation`. They are dropped on replay together with an adjacent UUID
+only, so a following option such as `--sandbox` is always kept.
 
 This depends on the observed CLI log messages (`Streaming conversation`,
 `Starting conversation update stream`, and full-redraw events), not a public
