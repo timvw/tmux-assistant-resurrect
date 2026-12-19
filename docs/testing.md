@@ -15,6 +15,7 @@ Fast hermetic suites cover the hardened save, restore, and installer paths:
 ```bash
 just test-save-hardening
 just test-restore
+just test-rovo
 just test-cursor
 just test-plugin-hardening
 ```

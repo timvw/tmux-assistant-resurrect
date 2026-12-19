@@ -4,7 +4,7 @@
 # Tests set classify_only=1 to exercise this exact production implementation
 # without maintaining another copy of the patterns.
 
-function detect_tool(line) {
+function detect_tool(line,    arg_at) {
 	# Whole-array `delete word` is an extension, not POSIX awk. Clear entries
 	# individually so repeated classifications also work with older BSD awk.
 	for (word_index in word) delete word[word_index]
@@ -17,6 +17,7 @@ function detect_tool(line) {
 	# Native-install Claude exec'd by its versioned path: see detect_tool in
 	# lib-detect.sh.
 	if (word[1] ~ /\/claude\/versions\/[0-9]/) first = "claude"
+	if (word[1] ~ /\/rovo\/generations\/.*\/atlassian_cli_rovodev$/) first = "rovo"
 	tool_at = 1
 	if (first == "claude" || first == "copilot" || first == "opencode" ||
 	    first == "codex" || first == "pi" || first == "omp" || first == "grok" ||
@@ -27,6 +28,20 @@ function detect_tool(line) {
 		if (first == "vibe-rs") tool = "vibe"
 	} else if (first == "cursor-agent") {
 		tool = "cursor"
+	} else if (first == "rovo") {
+		# Match only the interactive entry points, never acp/serve/auth.
+		if (word[2] == "run") tool_at = 2
+		for (arg_at = tool_at + 1; arg_at <= n; arg_at++) {
+			if (word[arg_at] ~ /^--(restore|resume)$/) {
+				if (arg_at < n && word[arg_at + 1] !~ /^-/) arg_at++
+			} else if (word[arg_at] ~ /^--(model|config-override)$/) {
+				if (++arg_at > n) return ""
+			} else if (word[arg_at] !~ /^--(restore|resume|model|config-override)=/ &&
+			           word[arg_at] !~ /^(--(verbose|no-verbose|interactive|yolo|disable-permission-checks)|-i)$/) {
+				return ""
+			}
+		}
+		tool = "rovo"
 	} else if (first == "kiro-cli") {
 		# Chat entry points only: see detect_tool in lib-detect.sh.
 		if (!(n < 2 || word[2] == "chat" || word[2] ~ /^-/)) return ""
