@@ -1237,7 +1237,13 @@ get_grok_session() {
 get_rovo_session() {
 	local pid="$1" cwd="$2" file="$STATE_DIR/rovo-$1.json" sid dir
 	[ -f "$file" ] && [ ! -L "$file" ] || return 0
-	_file_predates_process "$file" "$pid" && return 0
+	# A recycled PID could point to another conversation. Require both
+	# timestamps, with the same five-second grace as _file_predates_process.
+	local file_mtime proc_start
+	file_mtime=$(_file_mtime_epoch "$file") || return 0
+	proc_start=$(get_process_start_epoch "$pid") || return 0
+	[[ "$file_mtime" =~ ^[0-9]+$ && "$proc_start" =~ ^[0-9]+$ ]] || return 0
+	[ "$file_mtime" -ge "$((proc_start - 5))" ] || return 0
 	sid=$(jq -ser --argjson pid "$pid" '
 		select(length == 1) | .[0]
 		| select(.tool == "rovo" and .pid == $pid)
