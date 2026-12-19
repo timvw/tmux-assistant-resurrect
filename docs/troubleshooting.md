@@ -17,7 +17,7 @@
 | Session ID missing for Grok | Verify `~/.grok/active_sessions.json` exists and contains an entry with your Grok process's PID: `jq '.[] \| select(.pid == <PID>)' ~/.grok/active_sessions.json`. If you set `GROK_HOME`, the save hook reads it from the Grok process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g GROK_HOME ...`) |
 | Session ID missing for Kiro CLI | Find the lock-holding PID under the pane (`ps -eo pid,ppid,args`): `kiro-cli-chat acp` in the default TUI, the `bun` TUI process with `--v3`. Check it appears in a lock: `find "${KIRO_HOME:-$HOME/.kiro}/sessions" \( -path '*/cli/*.lock' -o -path '*/sess_*/.lock' \) -exec grep -l '"pid":<PID>,' {} +` (use the Kiro process's `KIRO_HOME` if your shell does not have it). The matching metadata (`cli/<uuid>.json` or `sess_<uuid>/session.json`) must exist too. If you set `KIRO_HOME`, the save hook reads it from the process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g KIRO_HOME ...`). `--classic`/`--legacy-ui` panes keep no lock and cannot be resolved |
 | Session ID missing for Antigravity CLI | agy is resolved from the log file its process has open. A brand-new, still-empty conversation has no selection event yet and is skipped by design; launching with `--conversation <UUID>` also works. See [Antigravity CLI](assistants.md#antigravity-cli-agy) |
-| Session ID missing for Rovo CLI | Verify the [event hook](assistants.md#rovo-cli) is configured, finish a turn and check for `rovo-<pid>.json` in the plugin state directory. The pane cwd must match `workspace_path` in the saved session's `metadata.json`. |
+| Session ID missing for Rovo CLI | Verify the [event hook](assistants.md#rovo-cli) is configured and is the *only* command for each of its events, finish a turn and check for `rovo-<pid>.json` in the plugin state directory. The pane cwd must match `workspace_path` in the saved session's `metadata.json` under `~/.rovo/sessions` (a `sessions.persistenceDir` elsewhere is not read). Check Rovo's `event_hooks.log` (path under `eventHooks` in `/config`) for the hook's runs |
 | Session ID missing for Mistral Vibe | Find the `vibe-app-server` PID under the pane (`ps -eo pid,ppid,args`) and check a lease names it: `grep -l "\"process_id\":<PID>" "${VIBE_HOME:-$HOME/.vibe}"/logs/session/active/*.lock.json`, and that the session payload exists under `logs/session/unified/<uuid>/` (or a legacy `session_<ts>_<hex>/`). If you set `VIBE_HOME`, the save hook reads it from the process on Linux/WSL; on macOS set it for tmux too (`tmux set-environment -g VIBE_HOME ...`) |
 | Session ID missing for Oh My Pi | The primary method is a terminal breadcrumb under `$XDG_STATE_HOME/omp` (or `~/.local/state/omp`); verify the pane tty matches the breadcrumb file. Fallback is `--resume` / `-r` / `--restore` in process args. `--session-dir` or `--profile` scoped JSONL lookup is also used when those flags are present |
 | Codex/OpenCode/Pi session ID missing (python3 methods) | The save hook auto-detects `python3` in common locations. If your setup uses a non-standard path, set it in tmux: `set-environment -g PATH "/your/python3/dir:$PATH"` |
@@ -70,9 +70,17 @@
   with no per-process lock, so its panes are detected but not resolved and are
   not resumed. `--agent-engine v1` and macOS have not been tested.
 - **Rovo CLI scope**: Standalone interactive `rovo` or `rovo run` with the
-  default session store. The ACLI extension, ACP, web and one-shot invocations,
-  custom session roots and ambiguous argument lists are outside this scope.
-  If a session switch does not fire a hook, send a prompt before saving.
+  default session store (`~/.rovo/sessions`). The ACLI extension
+  (`acli rovodev`), ACP, web and one-shot invocations are outside this scope.
+  A store relocated with `sessions.persistenceDir` or `--config-file` is not
+  read, and launches with `--worktree`, `--web`, `--config-file`, a positional
+  prompt or an unknown flag are not detected: those panes are skipped rather
+  than resumed with a guessed session. If a session switch does not fire a
+  hook, send a prompt before saving. Rovo may run only the first command of
+  an event, so do not append the tracking hook to an event that already has a
+  command (see [Rovo CLI](assistants.md#rovo-cli)). The hook payload, the
+  `~/.rovo` session layout and the accepted flags are observed on Rovo
+  202612.18.1, not documented upstream.
 - **Mistral Vibe scope**: Verified with vibe 3.2.1 on Linux. The
   `$VIBE_HOME/logs/session/active/<uuid>.lock.json` lease layout is an observed
   contract, not a documented interface, so a Vibe update may require changes

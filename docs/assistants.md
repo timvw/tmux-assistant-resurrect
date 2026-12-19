@@ -26,7 +26,7 @@ Session ID extraction uses tool-native mechanisms (infrastructure plumbing):
 | **Antigravity CLI (`agy`)** | PID-owned CLI log | `--conversation <UUID>` in process args | - | No cwd/newest-session guessing; log format is an observed contract |
 | **Grok** | PID lookup in `~/.grok/active_sessions.json` | `-r` / `--resume <uuid>` in process args | - | Registry records every live session (including a bare `grok` with no args) keyed by PID, so sessions sharing a cwd never collide; no hook/plugin required |
 | **Kiro CLI** | Session lock (`$KIRO_HOME`, default `~/.kiro`) whose `pid` is a live descendant of the pane's `kiro-cli`: `sessions/cli/<uuid>.lock` (default TUI, v2 engine) or `sessions/<workspace-hash>/sess_<uuid>/.lock` (`--v3`) | `--resume-id <id>` in process args | - | The lock is held by a descendant, not `kiro-cli` itself (`kiro-cli-chat acp` in the default TUI, the `bun` TUI process with `--v3`), so the match walks the process tree; stale locks from killed sessions are ignored. Restore runs `kiro-cli chat --resume-id <id>` for both layouts (a `sess_` ID selects the v3 engine) without replaying flags. Verified with kiro-cli 2.22.0 on Linux; `--classic`/`--legacy-ui` is not supported (see [Limitations](troubleshooting.md#limitations)) |
-| **Rovo CLI (`rovo`)** | [Native event hook](#rovo-cli) maps the Rovo PID to a session UUID | — | — | Requires persisted session files and a matching workspace. Restore runs `rovo run --restore <UUID>`. |
+| **Rovo CLI (`rovo`)** | [Native event hook](#rovo-cli) maps the Rovo PID to a session UUID | `--restore <UUID>` in process args (covers a pane right after a restore, before any hook fired) | — | Requires persisted session files and a matching workspace; never picks the newest session in a directory. Restore runs `rovo run --restore <UUID>`. |
 | **Mistral Vibe (`vibe`)** | PID-keyed active lease `$VIBE_HOME/logs/session/active/<uuid>.lock.json` (`process_id` = the `vibe-app-server` child of the pane's `vibe`/`vibe-rs`, `session_id` = the UUID) | `--resume <id>` in process args (full UUID or 8-hex prefix, expanded against the session dirs) | Newest `meta.json` whose `working_directory` matches the pane cwd (`logs/session/unified/<uuid>/` or legacy `session_<ts>_<hex>/`) | The lease covers every launch form (bare `vibe`, `--continue`, `--resume`) and is keyed by PID, so sessions sharing a cwd never collide; stale leases from killed sessions are ignored. No hook/plugin required. Restore runs `vibe --resume <id>` without replaying flags — the session pins model/agent/approval policy on disk. Verified with vibe 3.2.1 on Linux |
 
 Some tools have fallback extraction methods. Fallbacks address the
@@ -40,8 +40,7 @@ The standalone Atlassian Rovo CLI can run several sessions in one workspace.
 The plugin uses Rovo’s own events to identify the session belonging to each
 process. Enable this once after installing the plugin with TPM.
 
-In `~/.rovo/config.yml`, add these commands to `eventHooks.events`. If an event
-already exists, append the command to its existing `commands` list. Use the
+In `~/.rovo/config.yml`, add these commands to `eventHooks.events`. Use the
 absolute path to the installed hook, adjusting the example for your TPM directory.
 
 ```yaml
@@ -58,15 +57,41 @@ eventHooks:
         - command: /home/me/.tmux/plugins/tmux-assistant-resurrect/hooks/rovo-session-track.sh
 ```
 
+**If an event already has a command**, leave that event alone rather than
+appending this hook to its `commands` list. Atlassian does not document what
+Rovo does with several commands for one event, and third-party integrations
+report that only the first one runs, so either your command or this hook would
+silently stop running. The hook does not need all three events: any one of
+them that fires during a turn (`on_user_prompt` or `on_complete`) keeps the
+mapping current, and `on_session_start` only adds coverage before the first
+turn. If all three already have commands, combine yours and this hook in a
+single command of your own; make sure that wrapper does not block waiting for
+stdin to close, since Rovo may keep it open.
+
+The hook is built not to disturb Rovo: it reads at most one JSON document
+from stdin and stops after two seconds even if Rovo keeps stdin open, and it
+always exits with status 0, so Rovo has no reason to disable it.
+
 Restart Rovo in a tmux pane and complete a turn before saving. The hook records
 the process ID and session UUID in `rovo-<pid>.json` in the plugin state directory.
 Save checks that `~/.rovo/sessions/<UUID>/session_context.json` is nonempty and
 that the sibling `metadata.json` names the pane’s working directory. It never
 reads conversation text or chooses the newest session by directory.
 
+Right after a tmux restore the new Rovo process has no mapping yet. Save then
+falls back to the UUID in that process's own `--restore <UUID>` argument
+(which is what restore typed), with the same session-file and workspace
+checks. Once any hook fires, the hook's UUID wins.
+
+Only Rovo's default session store, `~/.rovo/sessions`, is read. If you moved
+it with `sessions.persistenceDir` in the Rovo config, or start Rovo with
+`--config-file`, the panes are skipped rather than guessed. Launches with
+`--worktree`, `--web`, a positional prompt or any flag the plugin does not
+know are not tracked either (see [Limitations](troubleshooting.md#limitations)).
+
 Restore runs `rovo run --restore <UUID>` in the saved directory without
 replaying prompt text or permission flags. To disable tracking, remove the
-three commands from your Rovo configuration and restart Rovo. The installer
+commands you added from your Rovo configuration and restart Rovo. The installer
 and uninstaller leave your YAML untouched.
 
 ## Antigravity CLI (`agy`)

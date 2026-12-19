@@ -1232,10 +1232,20 @@ get_grok_session() {
 
 # --- Rovo CLI ---
 
-# The hook follows the native session ID as the user changes sessions. A
-# launch-time --restore or the newest session in this cwd can both be stale.
-get_rovo_session() {
-	local pid="$1" cwd="$2" file="$STATE_DIR/rovo-$1.json" sid dir
+# Where the standalone `rovo` CLI persists sessions. Only the default store is
+# supported: Rovo's `sessions.persistenceDir` (config.yml) and `--config-file`
+# can relocate it, but neither is an environment variable this hook could read
+# from the process, so a relocated store is simply not found and the pane is
+# skipped (fail closed). `rovo run --config-file` is also rejected by
+# detect_tool(). The ACLI extension (`acli rovodev`) uses `~/.rovodev` instead
+# and is out of scope.
+rovo_sessions_dir() {
+	printf '%s\n' "$HOME/.rovo/sessions"
+}
+
+# Session UUID from the PID-keyed hook state file, if it is trustworthy.
+_rovo_session_from_hook() {
+	local pid="$1" file="$STATE_DIR/rovo-$1.json" sid
 	[ -f "$file" ] && [ ! -L "$file" ] || return 0
 	# A recycled PID could point to another conversation. Require both
 	# timestamps, with the same five-second grace as _file_predates_process.
@@ -1251,8 +1261,47 @@ get_rovo_session() {
 		| select(length == 36 and test("^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$"))
 	' "$file" 2>/dev/null) || return 0
 	# A native Windows jq ends each line with CRLF.
-	sid="${sid%$'\r'}"
-	dir="$HOME/.rovo/sessions/$sid"
+	printf '%s\n' "${sid%$'\r'}"
+}
+
+# Session UUID from an explicit `--restore <uuid>` / `--restore=<uuid>` launch.
+# This is what restore itself types, so it covers the window right after a
+# tmux restore before any hook has fired for the new PID. A bare `--restore`
+# (latest session in cwd) yields nothing: no cwd guessing.
+_rovo_session_from_args() {
+	local prev="" word
+	set -f
+	# shellcheck disable=SC2086  # deliberate word split of flattened ps args
+	set -- $1
+	set +f
+	for word in "$@"; do
+		case "$word" in
+		--restore=* | --resume=*) word="${word#*=}" ;;
+		*)
+			case "$prev" in --restore | --resume) ;; *)
+				prev="$word"
+				continue
+				;;
+			esac
+			;;
+		esac
+		prev="$word"
+		if [[ "$word" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+			printf '%s\n' "$word"
+			return 0
+		fi
+	done
+}
+
+# The hook follows the native session ID as the user changes sessions, so it
+# wins. The launch-time --restore argument is only a fallback for a process no
+# hook has reported on yet; the newest session in this cwd is never used.
+get_rovo_session() {
+	local pid="$1" cwd="$2" args="${3:-}" sid dir
+	sid=$(_rovo_session_from_hook "$pid")
+	[ -n "$sid" ] || sid=$(_rovo_session_from_args "$args")
+	[ -n "$sid" ] || return 0
+	dir="$(rovo_sessions_dir)/$sid"
 	[ -d "$dir" ] && [ ! -L "$dir" ] || return 0
 	[ -f "$dir/session_context.json" ] && [ ! -L "$dir/session_context.json" ] && [ -s "$dir/session_context.json" ] || return 0
 	[ -f "$dir/metadata.json" ] && [ ! -L "$dir/metadata.json" ] || return 0
@@ -3054,7 +3103,7 @@ resolve_pane_candidates() {
 			omp) session_id=$(get_omp_session "$cand_pid" "$cand_args" "$pane_cwd" "$pane_tty" || true) ;;
 			agy) session_id=$(get_agy_session "$cand_pid" "$cand_args" "$pane_cwd" || true) ;;
 			grok) session_id=$(get_grok_session "$cand_pid" "$cand_args" || true) ;;
-			rovo) session_id=$(get_rovo_session "$cand_pid" "$pane_cwd" || true) ;;
+			rovo) session_id=$(get_rovo_session "$cand_pid" "$pane_cwd" "$cand_args" || true) ;;
 			kiro) session_id=$(get_kiro_session "$cand_pid" "$cand_args" || true) ;;
 			vibe) session_id=$(get_vibe_session "$cand_pid" "$cand_args" "$pane_cwd" "$allow_deferred_fallback" || true) ;;
 			esac
@@ -3666,7 +3715,7 @@ emit_session() {
 	omp) session_id=$(get_omp_session "$cpid" "$cargs" "$cwd" "" || true) ;;
 	agy) session_id=$(get_agy_session "$cpid" "$cargs" "$cwd" || true) ;;
 	grok) session_id=$(get_grok_session "$cpid" "$cargs" || true) ;;
-	rovo) session_id=$(get_rovo_session "$cpid" "$cwd" || true) ;;
+	rovo) session_id=$(get_rovo_session "$cpid" "$cwd" "$cargs" || true) ;;
 	kiro) session_id=$(get_kiro_session "$cpid" "$cargs" || true) ;;
 	vibe) session_id=$(get_vibe_session "$cpid" "$cargs" "$cwd" || true) ;;
 	esac
